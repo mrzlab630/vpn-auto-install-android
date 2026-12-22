@@ -61,7 +61,7 @@ object VerdictEngine {
         add(directIpParam)
         val hy2 = settings.protocol == VpnProtocol.HYSTERIA2.id
         val naiveQuic = settings.protocol == VpnProtocol.NAIVEPROXY.id && settings.naiveTransport == NaiveTransport.QUIC
-        if (!hy2) {
+        if (!hy2 && !naiveQuic) {
             val tcp = prober.probeTcp(host, settings.listenPort, "vpn_tcp")
             add(tcp)
             add(if (tcp.state == ProbeState.OK) prober.probeTls(host, settings)

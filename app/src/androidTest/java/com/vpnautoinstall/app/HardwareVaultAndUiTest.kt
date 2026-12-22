@@ -2,6 +2,7 @@ package com.vpnautoinstall.app
 
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.view.WindowManager
@@ -28,6 +29,30 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class HardwareVaultAndUiTest {
 
+    private fun collectTexts(node: android.view.accessibility.AccessibilityNodeInfo?, out: MutableSet<String>) {
+        if (node == null) return
+        node.text?.toString()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        for (i in 0 until node.childCount) {
+            collectTexts(node.getChild(i), out)
+        }
+    }
+
+    private fun waitForRenderedTexts(expected: List<String>, timeoutMs: Long = 5_000L): Set<String> {
+        val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        var found = emptySet<String>()
+        while (SystemClock.uptimeMillis() < deadline) {
+            val allTexts = linkedSetOf<String>()
+            collectTexts(uiAutomation.rootInActiveWindow, allTexts)
+            uiAutomation.windows?.forEach { window -> collectTexts(window.root, allTexts) }
+            found = expected.filter { target -> allTexts.any { it.contains(target) } }.toSet()
+            if (found.size == expected.size) return found
+            SystemClock.sleep(100)
+        }
+        return found
+    }
+
     @Test fun launchIsSecureAndStartsLocked() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.moveToState(Lifecycle.State.RESUMED)
@@ -42,6 +67,9 @@ class HardwareVaultAndUiTest {
                 assertTrue("App must start locked", app.container.lock.isLocked.value)
                 app.container.scriptAssembler.verifyChecksums()
             }
+            val expectedTexts = listOf("VPN AutoInstall", "Хранилище закрыто", "Разблокировать")
+            val found = waitForRenderedTexts(expectedTexts)
+            assertEquals("Expected Russian lock-screen UI text to render", expectedTexts.toSet(), found)
         }
     }
 

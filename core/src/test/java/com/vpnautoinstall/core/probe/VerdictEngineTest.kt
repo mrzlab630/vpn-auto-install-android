@@ -2,9 +2,18 @@ package com.vpnautoinstall.core.probe
 
 import com.vpnautoinstall.core.model.DetectedService
 import com.vpnautoinstall.core.model.Headline
+import com.vpnautoinstall.core.model.NaiveTransport
 import com.vpnautoinstall.core.model.ProbeParam
 import com.vpnautoinstall.core.model.ProbeState
+import com.vpnautoinstall.core.model.VpnProtocol
+import com.vpnautoinstall.core.model.VpnSettings
+import com.vpnautoinstall.core.model.VpnStatus
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VerdictEngineTest {
@@ -75,5 +84,37 @@ class VerdictEngineTest {
         expect(ProbeState.OK, Headline.OK, "Блокировка не выявлена", ssh, ip,
             ProbeParam("vpn_udp", ProbeState.SKIP, "salamander"))
         expect(ProbeState.OK, Headline.OK, "Блокировка не выявлена", ssh, ip, tcp, ProbeParam("tls_sni", ProbeState.OK))
+    }
+
+    @Test fun naiveProxyQuicSkipsTcpAndTlsAndUsesQuicProbeOnly() {
+        val udpServer = DatagramSocket(0, InetAddress.getLoopbackAddress())
+        val responder = thread(isDaemon = true) {
+            udpServer.use { socket ->
+                val incoming = DatagramPacket(ByteArray(2048), 2048)
+                socket.receive(incoming)
+                val reply = byteArrayOf(0x80.toByte(), 0, 0, 0, 0, 0, 0)
+                socket.send(DatagramPacket(reply, reply.size, incoming.address, incoming.port))
+            }
+        }
+        val settings = VpnSettings(
+            protocol = VpnProtocol.NAIVEPROXY.id,
+            naiveTransport = NaiveTransport.QUIC,
+            domain = "example.com",
+            port = udpServer.localPort,
+        )
+        val result = VerdictEngine.vpnDiagnostics(
+            host = "127.0.0.1",
+            settings = settings,
+            status = VpnStatus(active = true, listening = true, portHopping = false, version = "1"),
+            sshParam = ssh,
+            directIpParam = ip,
+            prober = DirectProber(object : DirectSocketProvider {}),
+        )
+        responder.join(2_000)
+        val keys = result.params.map { it.key }.toSet()
+        assertEquals(Headline.OK, result.headline)
+        assertTrue("vpn_udp" in keys)
+        assertTrue("vpn_tcp" !in keys)
+        assertTrue("tls_sni" !in keys)
     }
 }
