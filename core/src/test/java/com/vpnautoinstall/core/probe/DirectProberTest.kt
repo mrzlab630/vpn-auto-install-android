@@ -115,4 +115,24 @@ class DirectProberTest {
         assertEquals(Headline.ERROR, updates.last().results["5"]?.headline)
         assertEquals(12, updates.last().results.values.count { it.headline == Headline.OK })
     }
+
+    @Test fun quicFallsBackToSecondResolvedAddressWithinOverallBudget() {
+        val responder = DatagramSocket(0, loopback)
+        val serverThread = thread(isDaemon = true) {
+            responder.use { socket ->
+                val incoming = DatagramPacket(ByteArray(2048), 2048)
+                socket.receive(incoming)
+                val reply = byteArrayOf(0x80.toByte(), 0, 0, 0, 0, 0, 0)
+                socket.send(DatagramPacket(reply, reply.size, incoming.address, incoming.port))
+            }
+        }
+        val silent = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
+        val dualStackProber = DirectProber(object : DirectSocketProvider {
+            override fun resolveAll(host: String) = arrayOf(silent, loopback)
+        })
+        val result = dualStackProber.probeQuic("dual.test", hy2.copy(port = responder.localPort), timeoutMs = 1_500)
+        serverThread.join(2_000)
+        assertEquals(ProbeState.OK, result.state)
+        assertEquals("vpn_udp", result.key)
+    }
 }

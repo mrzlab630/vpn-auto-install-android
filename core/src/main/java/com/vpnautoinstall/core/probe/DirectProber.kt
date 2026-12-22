@@ -134,19 +134,33 @@ class DirectProber(private val sockets: DirectSocketProvider) {
         val detail = "UDP · $port"
         val budget = Budget(timeoutMs)
         return try {
-            val target = addresses(host, port).first()
-            sockets.createUdpSocket().use { socket ->
-                socket.connect(target) // accept datagrams only from the probed address and port
-                val request = versionNegotiationRequest()
-                socket.soTimeout = budget.remaining()
-                socket.send(DatagramPacket(request, request.size, target))
-                val response = DatagramPacket(ByteArray(1500), 1500)
-                socket.receive(response)
-                if (response.length > 0 && (response.data[0].toInt() and 0x80) != 0) {
-                    ProbeParam("vpn_udp", ProbeState.OK, detail = detail, latencyMs = budget.elapsedMs())
-                } else {
-                    ProbeParam("vpn_udp", ProbeState.WARN, "not_quic", detail, budget.elapsedMs())
+            val targets = addresses(host, port)
+            var lastError: Exception? = null
+            var nonQuicReply = false
+            for ((index, target) in targets.withIndex()) {
+                val remaining = budget.remaining()
+                val attemptTimeout = maxOf(1, remaining / (targets.size - index))
+                try {
+                    sockets.createUdpSocket().use { socket ->
+                        socket.connect(target) // accept datagrams only from the probed address and port
+                        val request = versionNegotiationRequest()
+                        socket.soTimeout = attemptTimeout
+                        socket.send(DatagramPacket(request, request.size, target))
+                        val response = DatagramPacket(ByteArray(1500), 1500)
+                        socket.receive(response)
+                        if (response.length > 0 && (response.data[0].toInt() and 0x80) != 0) {
+                            return ProbeParam("vpn_udp", ProbeState.OK, detail = detail, latencyMs = budget.elapsedMs())
+                        }
+                        nonQuicReply = true
+                    }
+                } catch (e: Exception) {
+                    lastError = e
                 }
+            }
+            if (nonQuicReply) {
+                ProbeParam("vpn_udp", ProbeState.WARN, "not_quic", detail, budget.elapsedMs())
+            } else {
+                throw checkNotNull(lastError)
             }
         } catch (e: Exception) {
             val reason = when (e) {
