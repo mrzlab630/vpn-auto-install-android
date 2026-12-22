@@ -1,9 +1,10 @@
-# VPN AutoInstall Android — M4
+# VPN AutoInstall Android — M1–M5
 
 The Android app is a local, locked workspace for server records, VPN profiles and
 cloud account credentials. The Vultr tab manages accounts, cloud instances,
 new purchases and VPN installation. Servers lists the encrypted library, starts
-direct SSH installs on existing hosts and opens saved client profiles.
+direct SSH installs on existing hosts, opens saved client profiles and runs
+individual or fleet diagnostics. The app does not establish a VPN tunnel.
 
 ## Modules and entry points
 
@@ -26,6 +27,8 @@ direct SSH installs on existing hosts and opens saved client profiles.
     SFTP staging, timed command execution and redacted result parsing.
   - `profile`: deterministic client URIs from the exact installation bundle,
     desktop TXT/JSON exchange and portable password-encrypted server backups.
+  - `probe`: direct TCP, TLS and QUIC checks through a socket provider,
+    ordered verdict synthesis and a coroutine fleet runner with four permits.
 - `:app` — application ID `com.vpnautoinstall.android`, source namespace
   `com.vpnautoinstall.app`. `VpnAutoInstallApp` creates one `AppContainer`
   and observes the process lifecycle. `MainActivity` owns the system prompts,
@@ -35,6 +38,10 @@ direct SSH installs on existing hosts and opens saved client profiles.
     below 840 dp and a navigation rail at 840 dp or wider.
   - `ui/util`: secure window handling and sensitive clipboard copying.
   - `ui/deploy`: direct SSH check, protocol configuration and live installation.
+  - `probe`: Android active-network sockets and a runner that combines
+    read-only SSH status or detection with direct device checks.
+  - `ui/diagnostics`: shared inspector panels, in-memory fleet results,
+    per-parameter explanations, profile shortcuts and local removal.
   - `ui/qr`: ZXing QR display, paging, temporary brightness override, client
     intents and explicit plaintext profile export.
   - `ui/vultr`: the account and VPS hub, inspector, purchase wizard and live
@@ -69,6 +76,40 @@ direct SSH installs on existing hosts and opens saved client profiles.
    The QR limit is 2953 printable ASCII bytes. The direct wizard checks SSH
    and obtains first-use consent before configuring the protocol. Its running
    install owns a scoped lease, but unlike Vultr it has no Room resume job.
+
+## Diagnostics and fleet checks
+
+1. Servers filters a projection of the library, not decrypted credentials.
+   One check and **Проверить все** use the same runner. The runner releases
+   the vault mutex before network IO. A coroutine semaphore bounds the
+   batch to four concurrent server checks; immutable snapshots keyed by
+   record ID reach the UI as each finishes. Locking cancels the fleet
+   and clears its results. Nothing is written to Room or the vault by
+   verdict synthesis.
+2. The SSH leg uses the configured proxy, strict host pins and the existing
+   read-only status plan (or detector for SSH-only records). The Vultr
+   inspector matches account, instance and address; without a local match
+   it makes only external TCP checks on ports 22 and 443, not API requests.
+   Missing or failed SSH still permits direct observations, not an attribution
+   of filtering.
+3. `AndroidDirectSocketProvider` captures the active network for DNS and
+   TCP/UDP binding. The sockets do not traverse the configured SSH proxy;
+   this does not bypass a system VPN. Direct TCP checks the SSH port and,
+   for TCP services, the VPN listener (4 s each). Android 10+ uses platform
+   TLS 1.3 with SNI, HTTPS endpoint verification and ALPN (h2, http/1.1),
+   sharing 5 s between connect and handshake. Older systems report a skip.
+4. Hysteria 2 and NaiveProxy QUIC use a 1200-byte reserved-version
+   (`0x0a0a0a0a`) datagram with a 3 s reply timeout. A long header from
+   the target is evidence of a response, not successful VPN authentication.
+   Hysteria 2 with Salamander skips the unmasked probe. Hysteria 2 does
+   not require TCP on its VPN port.
+5. Verdict priority: external-only/SSH error, stopped service or missing
+   socket, suspected TLS/SNI interruption after successful TCP, IP/port,
+   UDP with reachable direct IP, certificate/protocol, then no blocking
+   detected. The breakdown retains measured times and skipped checks.
+   Local removal deletes the library record and its installation bundle,
+   not host pins, running services or a Vultr instance. A resumable job
+   must finish or be cancelled before its credentials can be removed.
 
 ## Provisioning and recovery
 
@@ -162,11 +203,17 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 ./gradlew :core:testDebugUnitTest --console=plain
 ./gradlew :app:testDebugUnitTest --console=plain
 ./gradlew :app:assembleDebug :app:lintDebug --console=plain
+# Connected, unlocked hardware-backed device (Pixel 6 verification target):
+./gradlew :app:connectedDebugAndroidTest --console=plain
 ```
 
 Local tests cover key vectors, SSH encoding and pins, redaction, authenticated
 storage, snapshot round trips, proxy handshakes, script hashes, configuration,
 deployment plans, client URIs, desktop exchange, backup authentication,
-the Vultr HTTP contract, purchase crash recovery,
-timeouts and lease isolation. Hardware backing, system
-prompts, screenshot policy and clipboard restrictions depend on the Android device.
+the Vultr HTTP contract, purchase crash recovery, timeouts, lease isolation,
+verdict precedence, loopback TCP/UDP, Salamander and the fleet concurrency
+limit. `HardwareVaultAndUiTest` uses an isolated alias and directory to
+exercise the production Keystore wrapper and Tink store, including reopening,
+one-bit tampering and store-name AAD mismatch. It also checks the initial
+secure window and visible Russian lock screen via the real `MainActivity`.
+The tests do not buy resources or contact a remote VPS.

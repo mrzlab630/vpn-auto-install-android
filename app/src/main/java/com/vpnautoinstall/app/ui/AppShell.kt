@@ -52,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.ui.deploy.DirectDeployWizardScreen
+import com.vpnautoinstall.app.ui.diagnostics.ServerDiagnosticsScreen
 import com.vpnautoinstall.app.ui.qr.QrExportScreen
 import com.vpnautoinstall.app.ui.vultr.VultrSection
 import com.vpnautoinstall.core.model.VaultSettings
@@ -73,9 +74,16 @@ internal fun AppShell(
 ) {
     var selected by rememberSaveable { mutableStateOf(Tab.Servers) }
     var direct by rememberSaveable { mutableStateOf(false) }
+    var inspectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var qr by rememberSaveable { mutableStateOf<String?>(null) }
+    var qrIndex by rememberSaveable { mutableStateOf(0) }
+    fun openQr(id: String, index: Int = 0) {
+        qrIndex = index
+        qr = id
+    }
     fun select(tab: Tab) {
         qr = null
+        inspectedId = null
         selected = tab
     }
     BackHandler(enabled = selected != Tab.Servers) { selected = Tab.Servers }
@@ -131,12 +139,16 @@ internal fun AppShell(
                 Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                     key(selected) {
                         val serverId = qr
+                        val inspected = inspectedId
                         if (serverId != null) {
-                            QrExportScreen(serverId, documents, onBack = { qr = null }, onLock = onLock)
+                            QrExportScreen(serverId, documents, onBack = { qr = null }, onLock = onLock, initialIndex = qrIndex)
                         } else if (selected == Tab.Vultr) {
-                            VultrSection(onLock, onQr = { qr = it })
+                            VultrSection(onLock, onQr = { openQr(it) })
                         } else if (selected == Tab.Servers && direct) {
-                            DirectDeployWizardScreen(onExit = { direct = false }, onLock = onLock, onQr = { qr = it })
+                            DirectDeployWizardScreen(onExit = { direct = false }, onLock = onLock, onQr = { openQr(it) })
+                        } else if (selected == Tab.Servers && inspected != null) {
+                            ServerDiagnosticsScreen(inspected, onBack = { inspectedId = null }, onLock = onLock,
+                                onQr = { openQr(inspected, it) })
                         } else {
                             Column(
                                 Modifier.widthIn(max = 720.dp).fillMaxWidth()
@@ -161,7 +173,8 @@ internal fun AppShell(
                                     }
                                 }
                                 if (selected == Tab.Servers) {
-                                    ServersScreen(documents.revision, onDeploy = { direct = true }, onQr = { qr = it })
+                                    ServersScreen(documents.revision, onDeploy = { direct = true },
+                                        onQr = { openQr(it) }, onInspect = { inspectedId = it })
                                 } else VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary)
                             }
                         }

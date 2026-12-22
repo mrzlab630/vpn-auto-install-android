@@ -41,6 +41,7 @@ internal fun QrExportScreen(
     documents: VaultDocuments,
     onBack: () -> Unit,
     onLock: () -> Unit,
+    initialIndex: Int = 0,
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as VpnAutoInstallApp).container
@@ -52,8 +53,8 @@ internal fun QrExportScreen(
     var export by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
 
-    LaunchedEffect(serverId) {
-        profiles = try {
+    LaunchedEffect(serverId, initialIndex) {
+        val links = try {
             container.withVault { repository ->
                 val server = repository.load().servers.single { it.id == serverId }
                 server.result?.profiles.orEmpty().map { ClientLink(it.name, SecretString(DesktopInterop.clientUri(it))) }
@@ -63,6 +64,8 @@ internal fun QrExportScreen(
         } catch (_: Exception) {
             emptyList()
         }
+        index = initialIndex.takeIf { it in links.indices } ?: 0
+        profiles = links
     }
     DisposableEffect(window, boost) {
         val previous = window?.attributes?.screenBrightness

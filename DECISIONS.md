@@ -24,3 +24,18 @@
 - **Context:** A successful Vultr purchase can lose its response, and Room and the encrypted vault cannot be committed in one transaction.
 - **Decision:** Persist a job tag and attempt marker, list instances before ordering, and never retry the instance POST in the HTTP client. Write credentials to the vault before advancing Room. Merge recoveries by job ID.
 - **Consequences:** A missing or ambiguous match after a possible purchase stops for reconciliation rather than risking a second charge. This includes a crash after the attempt marker but before the request left the device. Resuming an installation never implicitly destroys or reinstalls a VPS.
+
+## 2026-12-22 — Keep control-plane and device evidence separate (M5)
+- **Context:** A successful SSH connection via a proxy does not establish device reachability. A stopped service, a missing certificate or silent obfuscation can resemble filtering.
+- **Decision:** Use read-only SSH plans for service evidence and direct active-network sockets for external evidence. Classify typed reasons in priority order, without parsing localized UI text. Require working VPN TCP before attributing a TLS interruption to possible DPI, and working direct TCP before suggesting UDP filtering.
+- **Consequences:** Missing SSH yields only external observations. Salamander and unavailable platform TLS 1.3 are explicit skips. A QUIC response is not a full client login. A system VPN can still affect the active network.
+
+## 2026-12-22 — Bound fleet work and keep results ephemeral (M5)
+- **Context:** Holding the vault mutex during network IO serializes the whole fleet, while unbounded SSH sessions can exhaust device and server resources.
+- **Decision:** Take a scoped snapshot, release the vault mutex, then run at most four server checks at once. Publish per-ID results after each completion and isolate individual failures without suppressing cancellation.
+- **Consequences:** The list and inspector share results in memory. Profile links are fetched on demand. Removing a local record is distinct from destroying a VPS and does not erase SSH pins or credentials needed by a pending job.
+
+## 2026-12-22 — Test the production vault on hardware (M5)
+- **Context:** JVM tests cannot prove Keystore hardware backing or the window protection applied by the activity.
+- **Decision:** Instrument the real activity and use the production master-key provider with a unique test alias and private test directory. Inspect hardware backing and StrongBox on supported devices; reopen the store and reject both modified and renamed ciphertext.
+- **Consequences:** The Pixel 6 gate exercises the real Keystore, Tink and Compose UI without changing the user's vault, unlocking it or contacting cloud services.

@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
+import com.vpnautoinstall.app.ui.diagnostics.DiagnosticsPanel
 import com.vpnautoinstall.app.ui.theme.Aurora
 import com.vpnautoinstall.app.ui.util.SensitiveClipboard
 import com.vpnautoinstall.core.model.VpnProtocol
@@ -43,6 +44,10 @@ internal fun VpsInspectorScreen(vm: VultrViewModel, server: VultrInstance, jobs:
             CopyRow("IPv6", server.ipv6)
             CopyRow("ID", server.id)
         }
+        DiagnosticsPanel(
+            vm.diagnostics, vm.checking, !vm.busy && server.ready(false),
+            "Проверить блокировку", vm::checkBlocking,
+        )
         Panel {
             Text("Прокси на VPS", style = MaterialTheme.typography.titleLarge)
             Pill("В библиотеке", Aurora.Success)

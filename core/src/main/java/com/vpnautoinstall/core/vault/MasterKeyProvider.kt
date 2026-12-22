@@ -18,12 +18,12 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /** The non-exportable master key wraps a random 256-bit data key, never the vault payload. */
-class MasterKeyProvider(private val directory: File) {
+class MasterKeyProvider(private val directory: File, private val alias: String = ALIAS) {
     fun openStore(): VaultStore = synchronized(keyLock) {
         val envelope = File(directory, "vault.key")
         val wrapped = readIfPresent(envelope)
         val keystore = KeyStore.getInstance(PROVIDER).apply { load(null) }
-        val existing = keystore.getKey(ALIAS, null) as? SecretKey
+        val existing = keystore.getKey(alias, null) as? SecretKey
         if (existing == null && wrapped != null) {
             throw GeneralSecurityException("Vault master key missing")
         }
@@ -58,7 +58,7 @@ class MasterKeyProvider(private val directory: File) {
 
     private fun generate(strongBox: Boolean): SecretKey {
         val spec = KeyGenParameterSpec.Builder(
-            ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)

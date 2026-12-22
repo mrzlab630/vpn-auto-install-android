@@ -17,6 +17,7 @@ import com.vpnautoinstall.core.cloud.VultrClient
 import com.vpnautoinstall.core.deploy.DeployPlanner
 import com.vpnautoinstall.core.deploy.SettingsValidator
 import com.vpnautoinstall.core.model.DetectionReport
+import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.SecretString
 import com.vpnautoinstall.core.model.ServerRecord
 import com.vpnautoinstall.core.model.TlsMode
@@ -125,6 +126,10 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     var selected by mutableStateOf<VultrInstance?>(null)
         private set
     var detection by mutableStateOf<DetectionReport?>(null)
+        private set
+    var diagnostics by mutableStateOf<Diagnostics?>(null)
+        private set
+    var checking by mutableStateOf(false)
         private set
     var hostChallenge by mutableStateOf<String?>(null)
     var wizard by mutableStateOf(WizardDraft())
@@ -240,6 +245,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
             route = VultrRoute.HUB
             selected = null
             detection = null
+            diagnostics = null
             hostChallenge = null
             if (reload) refresh()
         }
@@ -248,8 +254,21 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
 
     fun inspect(server: VultrInstance) {
         selected = server
+        diagnostics = null
         route = VultrRoute.INSPECTOR
         error = null
+    }
+
+    fun checkBlocking() = perform {
+        val server = checkNotNull(selected)
+        checking = true
+        diagnostics = null
+        try {
+            val result = container.diagnostics.checkInstance(accountId, server)
+            if (selected?.id == server.id) diagnostics = result
+        } finally {
+            checking = false
+        }
     }
 
     fun detect(approved: String? = null) = perform {

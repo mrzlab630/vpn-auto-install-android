@@ -21,6 +21,7 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    implementation(libs.coroutines.core)
     implementation(libs.jsch)
     implementation(libs.okhttp)
     implementation(libs.bcprov)

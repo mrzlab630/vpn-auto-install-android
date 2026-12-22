@@ -3,12 +3,25 @@ package com.vpnautoinstall.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class ProbeParam(val name: String, val value: String, val ok: Boolean? = null)
+enum class ProbeState { OK, WARN, BAD, SKIP }
+
+@Serializable
+enum class Headline { OK, DOWN, DPI, BLOCKED, CERT, ERROR, EXTERNAL }
+
+/** Machine-readable evidence; detail is display text, never an exception or a server transcript. */
+@Serializable
+data class ProbeParam(
+    val key: String,
+    val state: ProbeState,
+    val reason: String? = null,
+    val detail: String = "",
+    val latencyMs: Long? = null,
+)
 
 @Serializable
 data class Diagnostics(
-    val timestamp: Long,
-    val params: List<ProbeParam> = emptyList(),
-    val latencyMs: Long? = null,
-    val reachable: Boolean = false,
+    val state: ProbeState,
+    val headline: Headline,
+    val verdict: String,
+    val params: List<ProbeParam>,
 )
