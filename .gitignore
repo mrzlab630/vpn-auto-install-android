@@ -1,0 +1,18 @@
+# Android / Gradle
+local.properties
+.gradle/
+build/
+*/build/
+.idea/
+*.iml
+.cxx/
+captures/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore
+*.hprof
+.DS_Store
