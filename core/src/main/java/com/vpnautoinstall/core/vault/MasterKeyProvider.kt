@@ -27,7 +27,7 @@ class MasterKeyProvider(private val directory: File) {
         if (existing == null && wrapped != null) {
             throw GeneralSecurityException("Vault master key missing")
         }
-        if (wrapped == null && directory.listFiles()?.any { it.extension == "vlt" } == true) {
+        if (wrapped == null && directory.listFiles()?.any { it.extension == "vlt" || it.name == KNOWN_HOSTS } == true) {
             throw GeneralSecurityException("Wrapped data key missing")
         }
 

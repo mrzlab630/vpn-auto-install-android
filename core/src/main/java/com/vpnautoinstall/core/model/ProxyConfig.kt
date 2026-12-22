@@ -3,7 +3,7 @@ package com.vpnautoinstall.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class ProxyType { SOCKS5, HTTP }
+enum class ProxyType { SOCKS5, HTTP, SOCKS5H }
 
 @Serializable
 data class ProxyConfig(

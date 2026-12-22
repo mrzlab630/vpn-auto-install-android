@@ -40,8 +40,11 @@ object Ed25519Keys {
     fun openSshPublicKey(publicKey: ByteArray): String =
         "$ALGORITHM ${Base64.getEncoder().encodeToString(publicKeyBlob(publicKey))}"
 
-    fun fingerprint(publicKey: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(publicKeyBlob(publicKey))
+    fun fingerprint(publicKey: ByteArray): String = sha256Fingerprint(publicKeyBlob(publicKey))
+
+    /** JSch already supplies the complete SSH wire blob, including its algorithm. */
+    fun sha256Fingerprint(keyBytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(keyBytes)
         return "SHA256:${Base64.getEncoder().withoutPadding().encodeToString(digest)}"
     }
 

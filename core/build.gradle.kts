@@ -21,6 +21,8 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    implementation(libs.jsch)
+    implementation(libs.okhttp)
     implementation(libs.bcprov)
     implementation(libs.tink.android)
     implementation(libs.serialization.json)

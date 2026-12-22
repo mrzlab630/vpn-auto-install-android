@@ -11,6 +11,8 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.GeneralSecurityException
 
+internal const val KNOWN_HOSTS = "known_hosts.vault"
+
 /** File format: VLT1 || Tink AES-GCM ciphertext (nonce || encrypted bytes || tag). */
 class VaultStore(private val directory: File, dek: ByteArray) {
     init {
@@ -20,6 +22,7 @@ class VaultStore(private val directory: File, dek: ByteArray) {
     private val aead = AesGcmJce(dek)
 
     private fun file(name: String): File {
+        if (name == KNOWN_HOSTS) return File(directory, KNOWN_HOSTS)
         require(STORE_NAME.matches(name)) { "Invalid vault store name" }
         return File(directory, "$name.vlt")
     }

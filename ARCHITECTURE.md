@@ -1,8 +1,9 @@
-# VPN AutoInstall Android — M1
+# VPN AutoInstall Android — M2
 
 The Android app is a local, locked workspace for server records, VPN profiles and
-cloud account credentials. M1 implements storage, protection settings and the
-adaptive shell. Servers and Vultr are empty states, not network clients.
+cloud account credentials. M2 adds the core deployment engine and bundled
+scripts to the M1 storage, protection settings and adaptive shell. Servers and
+Vultr are still UI placeholders; the cloud client is not part of this milestone.
 
 ## Modules and entry points
 
@@ -13,6 +14,12 @@ adaptive shell. Servers and Vultr are empty states, not network clients.
     SSH public-key blob and fingerprint helpers.
   - `vault`: Android Keystore key wrapping, authenticated file IO and a
     Kotlin-serialization snapshot repository.
+  - `net`: HTTP CONNECT and SOCKS5/SOCKS5H tunnels, with a delayed-connect
+    socket factory and a JSch proxy adapter.
+  - `deploy`: script assembly, settings validation, protocol-specific server
+    bundles, action plans and the REALITY TLS 1.3 / ALPN h2 preflight.
+  - `ssh`: strict host-key verification, in-memory authentication, private
+    SFTP staging, timed command execution and redacted result parsing.
 - `:app` — application ID `com.vpnautoinstall.android`, source namespace
   `com.vpnautoinstall.app`. `VpnAutoInstallApp` creates one `AppContainer`
   and observes the process lifecycle. `MainActivity` owns the system prompts,
@@ -21,6 +28,27 @@ adaptive shell. Servers and Vultr are empty states, not network clients.
   - `ui`: Obsidian/Aurora Material 3 dark theme, Russian UI, bottom navigation
     below 840 dp and a navigation rail at 840 dp or wider.
   - `ui/util`: secure window handling and sensitive clipboard copying.
+  - `AssetScriptSource`: reads the five original Bash assets. The container
+    verifies their raw SHA-256 hashes before exposing its script assembler.
+
+## Deployment boundary
+
+1. On an IO thread, use `DeployPlanner` with the app's assembler. Only install
+   generates credentials. Keep the bundle private; the SSH result frame
+   contains server metadata, not client passwords, UUIDs or private keys.
+2. `SshExecutor.executePlan` probes the REALITY donor before opening SSH.
+   The platform TLS 1.3 and ALPN APIs require Android 10+. SSH uses strict
+   verification: first use requires an explicit approval or a matching
+   provisioned pin, and a changed key is never accepted by the callback.
+   SOCKS5H needs the original hostname; a future OkHttp client must also
+   avoid resolving the target in its DNS stage before socket creation.
+3. Root runs the staged installer. Under sudo, the trusted code is streamed
+   from the app only after the ready marker. Check, status, detect and
+   uninstall run over stdin without uploading credentials. Both the script
+   EXIT trap and SFTP cleanup handle staging; detection is capped at 4096 bytes.
+4. Only sanitized progress lines reach the log callback. A successful exit
+   and a complete result frame are both required; removal also requires
+   explicit confirmation in that frame.
 
 ## Access and data flow
 
@@ -50,6 +78,9 @@ adaptive shell. Servers and Vultr are empty states, not network clients.
 - `<storeName>.vlt` is the four-byte ASCII marker `VLT1` followed by Tink
   AES-GCM output. AAD is UTF-8 `vpnvault:v1:<storeName>`. The `vault`
   store holds one JSON `VaultData` snapshot. Only an absent payload is empty.
+- `known_hosts.vault` uses that same envelope with its own filename as
+  store name. It stores one SSH wire key per host/port, independently of
+  server snapshot updates, so changing algorithms cannot bypass a pin.
 - Both writes sync ciphertext to a sibling temporary file and atomically
   replace the destination. Authentication failures, missing keys and
   malformed data are not resets. The app disables backup, device transfer
@@ -68,6 +99,7 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 ./gradlew :app:assembleDebug :app:lintDebug --console=plain
 ```
 
-Local tests cover key vectors, SSH encoding, redaction, authenticated storage,
-snapshot round trips, timeouts and lease isolation. Hardware backing, system
+Local tests cover key vectors, SSH encoding and pins, redaction, authenticated
+storage, snapshot round trips, proxy handshakes, script hashes, configuration,
+deployment plans, timeouts and lease isolation. Hardware backing, system
 prompts, screenshot policy and clipboard restrictions depend on the Android device.

@@ -17,10 +17,17 @@ data class VaultData(
 
 /** One encrypted snapshot per commit, including all credentials. Call on an IO dispatcher. */
 class VaultRepository(private val store: VaultStore) {
-    fun load(): VaultData {
-        val bytes = store.read(STORE) ?: return VaultData()
+    fun load(): VaultData = read(STORE) ?: VaultData()
+    fun save(data: VaultData) = write(STORE, data)
+
+    // Keep host pins independent of snapshot replacements, including server removal.
+    internal fun loadKnownHosts(): Map<String, String> = read<Map<String, String>>(KNOWN_HOSTS) ?: emptyMap()
+    internal fun saveKnownHosts(data: Map<String, String>) = write(KNOWN_HOSTS, data)
+
+    private inline fun <reified T : Any> read(name: String): T? {
+        val bytes = store.read(name) ?: return null
         return try {
-            json.decodeFromString<VaultData>(bytes.decodeToString(throwOnInvalidSequence = true))
+            json.decodeFromString<T>(bytes.decodeToString(throwOnInvalidSequence = true))
         } catch (_: IllegalArgumentException) {
             // Decoder exceptions can include a fragment of the decrypted input.
             throw GeneralSecurityException("Invalid vault data")
@@ -29,10 +36,10 @@ class VaultRepository(private val store: VaultStore) {
         }
     }
 
-    fun save(data: VaultData) {
+    private inline fun <reified T : Any> write(name: String, data: T) {
         val bytes = json.encodeToString(data).encodeToByteArray()
         try {
-            store.write(STORE, bytes)
+            store.write(name, bytes)
         } finally {
             bytes.fill(0)
         }
