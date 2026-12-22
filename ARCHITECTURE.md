@@ -1,8 +1,9 @@
-# VPN AutoInstall Android — M3
+# VPN AutoInstall Android — M4
 
 The Android app is a local, locked workspace for server records, VPN profiles and
 cloud account credentials. The Vultr tab manages accounts, cloud instances,
-new purchases and VPN installation. The separate Servers tab remains a placeholder.
+new purchases and VPN installation. Servers lists the encrypted library, starts
+direct SSH installs on existing hosts and opens saved client profiles.
 
 ## Modules and entry points
 
@@ -23,6 +24,8 @@ new purchases and VPN installation. The separate Servers tab remains a placehold
     bundles, action plans and the REALITY TLS 1.3 / ALPN h2 preflight.
   - `ssh`: strict host-key verification, in-memory authentication, private
     SFTP staging, timed command execution and redacted result parsing.
+  - `profile`: deterministic client URIs from the exact installation bundle,
+    desktop TXT/JSON exchange and portable password-encrypted server backups.
 - `:app` — application ID `com.vpnautoinstall.android`, source namespace
   `com.vpnautoinstall.app`. `VpnAutoInstallApp` creates one `AppContainer`
   and observes the process lifecycle. `MainActivity` owns the system prompts,
@@ -31,6 +34,9 @@ new purchases and VPN installation. The separate Servers tab remains a placehold
   - `ui`: Obsidian/Aurora Material 3 dark theme, Russian UI, bottom navigation
     below 840 dp and a navigation rail at 840 dp or wider.
   - `ui/util`: secure window handling and sensitive clipboard copying.
+  - `ui/deploy`: direct SSH check, protocol configuration and live installation.
+  - `ui/qr`: ZXing QR display, paging, temporary brightness override, client
+    intents and explicit plaintext profile export.
   - `ui/vultr`: the account and VPS hub, inspector, purchase wizard and live
     job detail. The inspector uses the read-only detector; deletion requires
     both a warning and an exact hostname check against the current instance.
@@ -57,6 +63,12 @@ new purchases and VPN installation. The separate Servers tab remains a placehold
 4. Only sanitized progress lines reach the log callback. A successful exit
    and a complete result frame are both required; removal also requires
    explicit confirmation in that frame.
+5. Both installation paths combine the remote metadata with the original
+   bundle, without regenerating credentials. Hysteria 2 self-signed profiles
+   require a certificate pin; REALITY links carry the public key only.
+   The QR limit is 2953 printable ASCII bytes. The direct wizard checks SSH
+   and obtains first-use consent before configuring the protocol. Its running
+   install owns a scoped lease, but unlike Vultr it has no Room resume job.
 
 ## Provisioning and recovery
 
@@ -102,12 +114,19 @@ new purchases and VPN installation. The separate Servers tab remains a placehold
    UI access requires an unlocked foreground. An unlocked foreground can
    issue an independent closeable service lease for work spanning a UI lock.
    A lease neither unlocks the UI nor survives process death.
-4. Settings opens the real repository and projects only record/account counts
-   into Compose. A failed open is shown with a retry, not as an empty vault.
-   Credentials stay out of preferences, saved state and diagnostics.
+4. Settings projects counts, account labels and SSH public information from
+   the vault. New Ed25519 keys live in the encrypted snapshot; the picker also
+   offers server-linked keys. A failed open is shown with a retry, not as an
+   empty vault. Credentials stay out of preferences, saved state and diagnostics.
 5. The clipboard helper marks clips sensitive and schedules a 60-second
    check of the copy ID and text digest. Android can deny clipboard inspection
    when the app lacks focus; an unverifiable clip is never cleared.
+6. Document launchers stay registered above the lock boundary so an immediate
+   background lock does not lose the picker result. File processing resumes
+   only after unlock. Backup passphrases are entered after selection. Desktop
+   JSON and restored records are merged by ID or host/protocol/port/domain;
+   existing entries win. Only explicit TXT/JSON export writes plaintext
+   client links; neither exports SSH credentials or REALITY private keys.
 
 ## On-disk format
 
@@ -125,6 +144,12 @@ new purchases and VPN installation. The separate Servers tab remains a placehold
   replace the destination. Authentication failures, missing keys and
   malformed data are not resets. The app disables backup, device transfer
   of app data, cleartext traffic and non-system trust roots.
+- A portable backup contains the server list, including its credentials and
+  profiles, not separate SSH keys, Vultr accounts, host pins or pending jobs.
+  Format: ASCII `VPNBK1`, version byte 1, big-endian uint32 iterations,
+  16-byte salt, 12-byte nonce, AES-256-GCM ciphertext and 16-byte tag.
+  PBKDF2-HMAC-SHA256 uses 210,000 iterations by default; AAD is
+  `vpnbackup:v1`. No plaintext temporary file is used.
 
 ## Build and verification
 
@@ -141,6 +166,7 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 
 Local tests cover key vectors, SSH encoding and pins, redaction, authenticated
 storage, snapshot round trips, proxy handshakes, script hashes, configuration,
-deployment plans, the Vultr HTTP contract, purchase crash recovery,
+deployment plans, client URIs, desktop exchange, backup authentication,
+the Vultr HTTP contract, purchase crash recovery,
 timeouts and lease isolation. Hardware backing, system
 prompts, screenshot policy and clipboard restrictions depend on the Android device.

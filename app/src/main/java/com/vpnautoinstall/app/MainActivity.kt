@@ -17,6 +17,7 @@ import com.vpnautoinstall.app.lock.BiometricHelper
 import com.vpnautoinstall.app.ui.AppShell
 import com.vpnautoinstall.app.ui.LockScreen
 import com.vpnautoinstall.app.ui.VaultSummary
+import com.vpnautoinstall.app.ui.rememberVaultDocuments
 import com.vpnautoinstall.app.ui.theme.ObsidianAuroraTheme
 import com.vpnautoinstall.app.ui.util.SecureScreen
 import com.vpnautoinstall.app.ui.util.setScreenProtection
@@ -41,6 +42,7 @@ class MainActivity : FragmentActivity() {
             val settings by preferences.settings.collectAsStateWithLifecycle(VaultSettings())
             SecureScreen(window, locked || settings.secureScreen)
             ObsidianAuroraTheme {
+                val documents = rememberVaultDocuments(locked)
                 if (locked) {
                     LockScreen(
                         error = authError,
@@ -52,6 +54,7 @@ class MainActivity : FragmentActivity() {
                     )
                 } else {
                     AppShell(
+                        documents = documents,
                         settings = settings,
                         onLock = lock::lockNow,
                         onSecureScreen = preferences::setSecureScreen,

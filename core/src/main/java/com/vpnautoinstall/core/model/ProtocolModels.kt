@@ -44,6 +44,9 @@ data class VpnSettings(
     val naiveTransport: NaiveTransport = NaiveTransport.HTTPS,
     val staticPage: StaticPage = StaticPage.STUDIO,
     val reverseProxy: String = "",
+    val realityFingerprint: String = "chrome",
+    val xhttpMode: String = "auto",
+    val xhttpXmux: Boolean = false,
 ) {
     val listenPort: Int get() = port ?: 443
     val realitySni: String get() = sni.ifEmpty { realityDest }

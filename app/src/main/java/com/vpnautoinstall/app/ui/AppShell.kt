@@ -33,6 +33,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +51,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.R
+import com.vpnautoinstall.app.ui.deploy.DirectDeployWizardScreen
+import com.vpnautoinstall.app.ui.qr.QrExportScreen
 import com.vpnautoinstall.app.ui.vultr.VultrSection
 import com.vpnautoinstall.core.model.VaultSettings
 
@@ -60,7 +63,8 @@ private enum class Tab(@StringRes val title: Int, val icon: ImageVector) {
 }
 
 @Composable
-fun AppShell(
+internal fun AppShell(
+    documents: VaultDocuments,
     settings: VaultSettings,
     onLock: () -> Unit,
     onSecureScreen: suspend (Boolean) -> Unit,
@@ -68,6 +72,12 @@ fun AppShell(
     loadSummary: suspend () -> VaultSummary,
 ) {
     var selected by rememberSaveable { mutableStateOf(Tab.Servers) }
+    var direct by rememberSaveable { mutableStateOf(false) }
+    var qr by rememberSaveable { mutableStateOf<String?>(null) }
+    fun select(tab: Tab) {
+        qr = null
+        selected = tab
+    }
     BackHandler(enabled = selected != Tab.Servers) { selected = Tab.Servers }
     val colors = MaterialTheme.colorScheme
     val accent = if (selected == Tab.Vultr) colors.secondary else colors.primary
@@ -75,13 +85,14 @@ fun AppShell(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         Scaffold(
+            snackbarHost = { SnackbarHost(documents.snackbar) },
             bottomBar = {
                 if (!wide) {
                     NavigationBar(containerColor = colors.surfaceContainerLowest, tonalElevation = 0.dp) {
                         Tab.entries.forEach { tab ->
                             NavigationBarItem(
                                 selected = tab == selected,
-                                onClick = { selected = tab },
+                                onClick = { select(tab) },
                                 icon = { Icon(tab.icon, null) },
                                 label = { Text(stringResource(tab.title)) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -105,7 +116,7 @@ fun AppShell(
                         Tab.entries.forEach { tab ->
                             NavigationRailItem(
                                 selected = tab == selected,
-                                onClick = { selected = tab },
+                                onClick = { select(tab) },
                                 icon = { Icon(tab.icon, null) },
                                 label = { Text(stringResource(tab.title)) },
                                 colors = NavigationRailItemDefaults.colors(
@@ -119,8 +130,13 @@ fun AppShell(
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                     key(selected) {
-                        if (selected == Tab.Vultr) {
-                            VultrSection(onLock)
+                        val serverId = qr
+                        if (serverId != null) {
+                            QrExportScreen(serverId, documents, onBack = { qr = null }, onLock = onLock)
+                        } else if (selected == Tab.Vultr) {
+                            VultrSection(onLock, onQr = { qr = it })
+                        } else if (selected == Tab.Servers && direct) {
+                            DirectDeployWizardScreen(onExit = { direct = false }, onLock = onLock, onQr = { qr = it })
                         } else {
                             Column(
                                 Modifier.widthIn(max = 720.dp).fillMaxWidth()
@@ -144,8 +160,9 @@ fun AppShell(
                                         Icon(Icons.Outlined.Lock, stringResource(R.string.lock_now), tint = colors.onSurfaceVariant)
                                     }
                                 }
-                                if (selected == Tab.Servers) ServersPlaceholderScreen()
-                                else VaultSettingsScreen(settings, onSecureScreen, onTimeout, loadSummary)
+                                if (selected == Tab.Servers) {
+                                    ServersScreen(documents.revision, onDeploy = { direct = true }, onQr = { qr = it })
+                                } else VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary)
                             }
                         }
                     }

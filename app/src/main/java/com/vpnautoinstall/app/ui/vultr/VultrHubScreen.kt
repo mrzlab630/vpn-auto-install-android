@@ -42,7 +42,7 @@ import kotlin.math.abs
 internal fun money(value: Double?) = value?.let { String.format(Locale.US, "\$%.2f", it) } ?: "—"
 
 @Composable
-internal fun VultrSection(onLock: () -> Unit, vm: VultrViewModel = viewModel()) {
+internal fun VultrSection(onLock: () -> Unit, onQr: (String) -> Unit, vm: VultrViewModel = viewModel()) {
     val jobs by vm.jobs.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val home = vm.route == VultrRoute.HUB
@@ -75,7 +75,7 @@ internal fun VultrSection(onLock: () -> Unit, vm: VultrViewModel = viewModel()) 
                 VultrRoute.WIZARD -> VpsWizardScreen(vm)
                 VultrRoute.PROGRESS -> {
                     val job = jobs.firstOrNull { it.jobId == vm.currentJobId }
-                    if (job != null) DeployProgressScreen(vm, job)
+                    if (job != null) DeployProgressScreen(vm, job, onQr)
                     else CircularProgressIndicator()
                 }
             }

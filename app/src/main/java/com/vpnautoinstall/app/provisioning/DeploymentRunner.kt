@@ -4,8 +4,11 @@ import com.vpnautoinstall.app.VaultAccess
 import com.vpnautoinstall.app.lock.LockController.ServiceLease
 import com.vpnautoinstall.core.cloud.CloudError
 import com.vpnautoinstall.core.deploy.DeployPlanner
+import com.vpnautoinstall.core.deploy.InstallBundle
 import com.vpnautoinstall.core.deploy.XrayBundle
 import com.vpnautoinstall.core.model.RemoteResult
+import com.vpnautoinstall.core.model.ServerRecord
+import com.vpnautoinstall.core.profile.ProfileGenerator
 import com.vpnautoinstall.core.ssh.InstallError
 import com.vpnautoinstall.core.ssh.SshExecutor
 import com.vpnautoinstall.core.ssh.SshSessionFactory
@@ -17,6 +20,15 @@ import kotlinx.coroutines.withContext
 interface DeploymentRunner {
     suspend fun awaitSsh(job: ProvisionJobEntity, lease: ServiceLease)
     suspend fun deploy(job: ProvisionJobEntity, lease: ServiceLease, onLog: (String) -> Unit)
+}
+
+internal fun RemoteResult.withClientProfiles(endpoint: ServerRecord, bundle: InstallBundle): RemoteResult {
+    val profiles = ProfileGenerator.buildProfiles(endpoint.host, checkNotNull(endpoint.settings), bundle, this)
+    val xray = bundle as? XrayBundle
+    return copy(
+        profiles = profiles, publicKey = xray?.publicKey, privateKey = xray?.privateKey,
+        clientId = xray?.clients?.values?.first(),
+    )
 }
 
 internal class SshDeploymentRunner(
@@ -62,10 +74,7 @@ internal class SshDeploymentRunner(
             Triple(endpoint, SshSessionFactory(repository), plan)
         } ?: return
         val remote = runInterruptible { SshExecutor.executePlan(factory, endpoint, plan, onLog) as RemoteResult }
-        val xray = plan.bundle as? XrayBundle
-        val result = if (xray == null) remote else remote.copy(
-            publicKey = xray.publicKey, privateKey = xray.privateKey, clientId = xray.clients.values.first(),
-        )
+        val result = remote.withClientProfiles(endpoint, checkNotNull(plan.bundle))
         withContext(NonCancellable) {
             vault.withVault(lease) { repository ->
                 val latest = repository.load()

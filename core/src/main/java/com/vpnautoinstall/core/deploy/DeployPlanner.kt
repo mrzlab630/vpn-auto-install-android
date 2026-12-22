@@ -89,7 +89,13 @@ object SettingsValidator {
                 domain(realityDest)
                 domain(realitySni)
                 port(realityDestPort)
+                require(settings.realityFingerprint.matches(Regex("[a-zA-Z0-9_-]{1,40}"))) {
+                    "Неверный отпечаток клиента REALITY."
+                }
                 if (realityTransport == RealityTransport.XHTTP) {
+                    require(xhttpMode in setOf("auto", "packet-up", "stream-up", "stream-one")) {
+                        "Неверный режим XHTTP."
+                    }
                     require(xhttpPath.startsWith('/') && xhttpPath.none { it.isWhitespace() || it.isISOControl() }) {
                         "Неверный путь XHTTP."
                     }

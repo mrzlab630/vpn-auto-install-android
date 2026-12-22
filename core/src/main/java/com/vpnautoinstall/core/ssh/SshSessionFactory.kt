@@ -2,16 +2,41 @@ package com.vpnautoinstall.core.ssh
 
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
+import com.jcraft.jsch.KeyPair
 import com.jcraft.jsch.Session
 import com.vpnautoinstall.core.deploy.SettingsValidator
+import com.vpnautoinstall.core.crypto.Ed25519Keys
 import com.vpnautoinstall.core.model.ServerRecord
 import com.vpnautoinstall.core.net.ProxyException
 import com.vpnautoinstall.core.net.ProxyTunnel
 import com.vpnautoinstall.core.vault.VaultRepository
+import com.vpnautoinstall.core.vault.VaultSshKey
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.GeneralSecurityException
+import java.util.Base64
+
+data class SshPublicInfo(val name: String, val fingerprint: String, val publicKey: String)
+
+fun VaultSshKey.publicInfo(): SshPublicInfo {
+    val pem = privateKey.reveal().encodeToByteArray()
+    val password = passphrase?.reveal()?.encodeToByteArray()
+    try {
+        val pair = KeyPair.load(JSch(), pem, null)
+        try {
+            if (pair.isEncrypted) require(password != null && pair.decrypt(password))
+            val blob = requireNotNull(pair.publicKeyBlob)
+            val publicKey = "${pair.keyTypeString} ${Base64.getEncoder().encodeToString(blob)}"
+            return SshPublicInfo(name, Ed25519Keys.sha256Fingerprint(blob), publicKey)
+        } finally {
+            pair.dispose()
+        }
+    } finally {
+        pem.fill(0)
+        password?.fill(0)
+    }
+}
 
 class SshSessionFactory(
     private val vault: VaultRepository,

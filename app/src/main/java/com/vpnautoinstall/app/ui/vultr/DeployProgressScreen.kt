@@ -21,7 +21,7 @@ import com.vpnautoinstall.app.provisioning.ProvisionJobState.*
 import com.vpnautoinstall.app.ui.theme.Aurora
 
 @Composable
-internal fun DeployProgressScreen(vm: VultrViewModel, job: ProvisionJobEntity) {
+internal fun DeployProgressScreen(vm: VultrViewModel, job: ProvisionJobEntity, onQr: (String) -> Unit) {
     val active by vm.active.collectAsStateWithLifecycle()
     val logs by vm.logs.collectAsStateWithLifecycle()
     val running = job.jobId in active
@@ -88,6 +88,9 @@ internal fun DeployProgressScreen(vm: VultrViewModel, job: ProvisionJobEntity) {
             }
         }
         ServicePreview(job, running)
+        if (job.state == DONE) Button(onClick = { onQr(job.jobId) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Показать QR")
+        }
         if (terminal) Button(onClick = vm::back, modifier = Modifier.fillMaxWidth()) { Text("К серверам Vultr") }
     }
     if (showDns && dns && !running) {
