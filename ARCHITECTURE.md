@@ -1,9 +1,8 @@
-# VPN AutoInstall Android — M2
+# VPN AutoInstall Android — M3
 
 The Android app is a local, locked workspace for server records, VPN profiles and
-cloud account credentials. M2 adds the core deployment engine and bundled
-scripts to the M1 storage, protection settings and adaptive shell. Servers and
-Vultr are still UI placeholders; the cloud client is not part of this milestone.
+cloud account credentials. The Vultr tab manages accounts, cloud instances,
+new purchases and VPN installation. The separate Servers tab remains a placeholder.
 
 ## Modules and entry points
 
@@ -16,6 +15,10 @@ Vultr are still UI placeholders; the cloud client is not part of this milestone.
     Kotlin-serialization snapshot repository.
   - `net`: HTTP CONNECT and SOCKS5/SOCKS5H tunnels, with a delayed-connect
     socket factory and a JSch proxy adapter.
+  - `cloud`: blocking Vultr v2 API over OkHttp. The production origin is
+    fixed. Only the internal test constructor accepts a loopback HTTP server.
+    Redirects and implicit retries are disabled. The client rebuilds paged
+    requests from validated cursor tokens and never follows pagination URLs.
   - `deploy`: script assembly, settings validation, protocol-specific server
     bundles, action plans and the REALITY TLS 1.3 / ALPN h2 preflight.
   - `ssh`: strict host-key verification, in-memory authentication, private
@@ -28,6 +31,11 @@ Vultr are still UI placeholders; the cloud client is not part of this milestone.
   - `ui`: Obsidian/Aurora Material 3 dark theme, Russian UI, bottom navigation
     below 840 dp and a navigation rail at 840 dp or wider.
   - `ui/util`: secure window handling and sensitive clipboard copying.
+  - `ui/vultr`: the account and VPS hub, inspector, purchase wizard and live
+    job detail. The inspector uses the read-only detector; deletion requires
+    both a warning and an exact hostname check against the current instance.
+  - `provisioning`: Room job checkpoints, a single process-wide coordinator,
+    a non-exported dataSync service, and an SSH runner using the core planner.
   - `AssetScriptSource`: reads the five original Bash assets. The container
     verifies their raw SHA-256 hashes before exposing its script assembler.
 
@@ -40,8 +48,8 @@ Vultr are still UI placeholders; the cloud client is not part of this milestone.
    The platform TLS 1.3 and ALPN APIs require Android 10+. SSH uses strict
    verification: first use requires an explicit approval or a matching
    provisioned pin, and a changed key is never accepted by the callback.
-   SOCKS5H needs the original hostname; a future OkHttp client must also
-   avoid resolving the target in its DNS stage before socket creation.
+   The cloud client's proxy DNS adapter passes the original hostname into
+   the socket factory without resolving it locally, including for SOCKS5H.
 3. Root runs the staged installer. Under sudo, the trusted code is streamed
    from the app only after the ready marker. Check, status, detect and
    uninstall run over stdin without uploading credentials. Both the script
@@ -49,6 +57,38 @@ Vultr are still UI placeholders; the cloud client is not part of this milestone.
 4. Only sanitized progress lines reach the log callback. A successful exit
    and a complete result frame are both required; removal also requires
    explicit confirmation in that frame.
+
+## Provisioning and recovery
+
+1. The purchase sheet confirms the account, monthly price and disabled
+   extras. Room inserts a new UUID and unique `vpnai-<uuid>` tag in
+   `CREATED` before the service starts. Installing on an existing VPS
+   instead starts with its ID and skips the purchase path.
+2. The service and coordinator exclude duplicate starts per job. Each run
+   owns a closeable lease. `PURCHASING` always enumerates all instances
+   before a new order. A matching tag or legacy label recovers the ID.
+   An additional durable attempt flag prevents a second POST while a lost
+   response may still be invisible in the list. An ambiguous order can be
+   reconciled again, not silently resubmitted.
+3. Newly generated private SSH keys are encrypted before purchase. The
+   instance ID and initial credentials are committed to the vault before
+   `INSTANCE_PERSISTED` in Room. If interrupted between writes, reconciliation
+   merges by job ID without losing credentials. `POLLING` waits for the
+   requested addresses before clearing the vault's provisioning flag.
+4. ACME jobs pause at `DNS_WAIT` for explicit Vultr DNS updates or verification
+   of manually configured addresses. `SSH_WAIT` pauses for first-use key
+   approval. Both pauses release the lease and stop foreground work.
+5. `DEPLOYING` saves the generated install bundle in the encrypted vault
+   before upload and reuses it on resume. A persisted successful result
+   skips a second installation. `DONE` and `CANCELLED` are terminal;
+   cancelling the install does not destroy a billable VPS. `FAILED` records
+   the last stage for explicit continuation. Service timeout cancels the
+   coroutine without converting cancellation to failure. After process
+   death, unlock and continue the saved job from the Vultr tab.
+6. Room stores the order, network addresses, public identifiers, ACME
+   contact and stage metadata, not passwords, private keys or installer
+   output. The bounded, redacted installation log is process-local.
+   The foreground notification shows only stage and step.
 
 ## Access and data flow
 
@@ -101,5 +141,6 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 
 Local tests cover key vectors, SSH encoding and pins, redaction, authenticated
 storage, snapshot round trips, proxy handshakes, script hashes, configuration,
-deployment plans, timeouts and lease isolation. Hardware backing, system
+deployment plans, the Vultr HTTP contract, purchase crash recovery,
+timeouts and lease isolation. Hardware backing, system
 prompts, screenshot policy and clipboard restrictions depend on the Android device.

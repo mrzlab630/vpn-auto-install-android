@@ -12,6 +12,7 @@ import java.net.URI
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,40 +23,49 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
-sealed class InstallBundle(
-    val protocol: VpnProtocol,
-    val env: String,
-    val config: SecretString,
-    val clients: Map<String, SecretString>,
-    val indexHtml: String? = null,
-) {
+@Serializable
+sealed class InstallBundle {
+    abstract val protocol: VpnProtocol
+    abstract val env: String
+    abstract val config: SecretString
+    abstract val clients: Map<String, SecretString>
+    open val indexHtml: String? get() = null
     val configName get() = if (protocol == VpnProtocol.HYSTERIA2) "config.yaml" else "config.json"
     final override fun toString() = "InstallBundle(protocol=$protocol, clients=${clients.size}, config=••••••)"
 }
 
+@Serializable
 class HysteriaBundle internal constructor(
-    env: String,
-    config: SecretString,
-    clients: Map<String, SecretString>,
+    override val env: String,
+    override val config: SecretString,
+    override val clients: Map<String, SecretString>,
     val obfsPassword: SecretString?,
-) : InstallBundle(VpnProtocol.HYSTERIA2, env, config, clients)
+) : InstallBundle() {
+    override val protocol get() = VpnProtocol.HYSTERIA2
+}
 
+@Serializable
 class XrayBundle internal constructor(
-    env: String,
-    config: SecretString,
-    clients: Map<String, SecretString>,
+    override val env: String,
+    override val config: SecretString,
+    override val clients: Map<String, SecretString>,
     val privateKey: SecretString,
     val publicKey: String,
     val shortId: SecretString,
-) : InstallBundle(VpnProtocol.VLESS_REALITY, env, config, clients)
+) : InstallBundle() {
+    override val protocol get() = VpnProtocol.VLESS_REALITY
+}
 
+@Serializable
 class NaiveBundle internal constructor(
-    env: String,
-    config: SecretString,
-    clients: Map<String, SecretString>,
-    indexHtml: String?,
+    override val env: String,
+    override val config: SecretString,
+    override val clients: Map<String, SecretString>,
+    override val indexHtml: String?,
     val authCredentials: List<SecretString>,
-) : InstallBundle(VpnProtocol.NAIVEPROXY, env, config, clients, indexHtml)
+) : InstallBundle() {
+    override val protocol get() = VpnProtocol.NAIVEPROXY
+}
 
 object ConfigBuilder {
     private val random = SecureRandom()

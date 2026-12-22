@@ -1,5 +1,6 @@
 package com.vpnautoinstall.core.vault
 
+import com.vpnautoinstall.core.deploy.InstallBundle
 import com.vpnautoinstall.core.model.ProxyConfig
 import com.vpnautoinstall.core.model.ServerRecord
 import com.vpnautoinstall.core.model.VultrAccount
@@ -13,6 +14,7 @@ data class VaultData(
     val servers: List<ServerRecord> = emptyList(),
     val vultrAccounts: List<VultrAccount> = emptyList(),
     val proxy: ProxyConfig? = null,
+    val installBundles: Map<String, InstallBundle> = emptyMap(),
 )
 
 /** One encrypted snapshot per commit, including all credentials. Call on an IO dispatcher. */

@@ -27,4 +27,5 @@ dependencies {
     implementation(libs.tink.android)
     implementation(libs.serialization.json)
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
 }

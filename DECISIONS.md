@@ -19,3 +19,8 @@
 - **Context:** A user locking the UI must not interrupt an already authorized service checkpoint.
 - **Decision:** Require strong biometrics or device credentials at the UI boundary. On API 26–29 use separate strong biometric and system credential flows. Do not bind the master key to per-operation authentication or an unlocked display.
 - **Consequences:** UI lock is an app-level control. A service needs its own closeable lease minted while unlocked. Timeout and screen-protection policy live in non-secret DataStore preferences.
+
+## 2026-12-22 — Reconcile paid orders instead of replaying them
+- **Context:** A successful Vultr purchase can lose its response, and Room and the encrypted vault cannot be committed in one transaction.
+- **Decision:** Persist a job tag and attempt marker, list instances before ordering, and never retry the instance POST in the HTTP client. Write credentials to the vault before advancing Room. Merge recoveries by job ID.
+- **Consequences:** A missing or ambiguous match after a possible purchase stops for reconciliation rather than risking a second charge. This includes a crash after the attempt marker but before the request left the device. Resuming an installation never implicitly destroys or reinstalls a VPS.

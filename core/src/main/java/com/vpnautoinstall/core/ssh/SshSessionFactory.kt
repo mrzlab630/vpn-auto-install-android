@@ -17,6 +17,10 @@ class SshSessionFactory(
     private val vault: VaultRepository,
     private val onUnknownHostKey: HostKeyTrust = { _, _, _, _ -> false },
 ) {
+    fun checkConnection(endpoint: ServerRecord) {
+        connect(endpoint).disconnect()
+    }
+
     fun connect(serverId: String): Session {
         val snapshot = vault.load()
         val endpoint = snapshot.servers.firstOrNull { it.id == serverId }

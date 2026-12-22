@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.R
+import com.vpnautoinstall.app.ui.vultr.VultrSection
 import com.vpnautoinstall.core.model.VaultSettings
 
 private enum class Tab(@StringRes val title: Int, val icon: ImageVector) {
@@ -118,32 +119,33 @@ fun AppShell(
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                     key(selected) {
-                        Column(
-                            Modifier.widthIn(max = 720.dp).fillMaxWidth()
-                                .verticalScroll(rememberScrollState()).padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(24.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        stringResource(R.string.app_name),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = accent,
-                                    )
-                                    Text(
-                                        stringResource(selected.title),
-                                        style = MaterialTheme.typography.headlineLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
+                        if (selected == Tab.Vultr) {
+                            VultrSection(onLock)
+                        } else {
+                            Column(
+                                Modifier.widthIn(max = 720.dp).fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()).padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(24.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            stringResource(R.string.app_name),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = accent,
+                                        )
+                                        Text(
+                                            stringResource(selected.title),
+                                            style = MaterialTheme.typography.headlineLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    IconButton(onClick = onLock) {
+                                        Icon(Icons.Outlined.Lock, stringResource(R.string.lock_now), tint = colors.onSurfaceVariant)
+                                    }
                                 }
-                                IconButton(onClick = onLock) {
-                                    Icon(Icons.Outlined.Lock, stringResource(R.string.lock_now), tint = colors.onSurfaceVariant)
-                                }
-                            }
-                            when (selected) {
-                                Tab.Servers -> ServersPlaceholderScreen()
-                                Tab.Vultr -> VultrPlaceholderScreen()
-                                Tab.Settings -> VaultSettingsScreen(settings, onSecureScreen, onTimeout, loadSummary)
+                                if (selected == Tab.Servers) ServersPlaceholderScreen()
+                                else VaultSettingsScreen(settings, onSecureScreen, onTimeout, loadSummary)
                             }
                         }
                     }

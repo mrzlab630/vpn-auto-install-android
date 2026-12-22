@@ -134,10 +134,14 @@ class DeployPlanner(private val scripts: ScriptAssembler) {
     fun planInstall(
         endpoint: ServerRecord,
         settings: VpnSettings = requireNotNull(endpoint.settings) { "Нет настроек VPN." },
+        prepared: InstallBundle? = null,
     ): DeployPlan {
         SettingsValidator.endpoint(endpoint)
         val protocol = VpnProtocol.fromId(settings.protocol)
-        val bundle = ConfigBuilder.build(settings, ipv6 = ':' in endpoint.host)
+        val bundle = prepared?.also {
+            SettingsValidator.validate(settings)
+            require(it.protocol == protocol)
+        } ?: ConfigBuilder.build(settings, ipv6 = ':' in endpoint.host)
         val donor = if (protocol == VpnProtocol.VLESS_REALITY) {
             DonorPreflight(settings.realityDest, settings.realityDestPort, settings.realitySni)
         } else null
