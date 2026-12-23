@@ -27,42 +27,59 @@ individual or fleet diagnostics. The app does not establish a VPN tunnel.
     Redirects and implicit retries are disabled. The client rebuilds paged
     requests from validated cursor tokens and never follows pagination URLs.
   - `deploy`: script assembly, settings validation, protocol-specific server
-    bundles, action plans and the REALITY TLS 1.3 / ALPN h2 preflight.
-  - `ssh`: strict host-key verification, in-memory authentication, private
-    SFTP staging, timed command execution and redacted result parsing.
+    bundles, action plans, read-only `ProfileRecovery` over SSH (deriving
+    REALITY `pbk` in memory without persisting private keys) and the REALITY
+    TLS 1.3 / ALPN h2 preflight.
+  - `ssh`: strict host-key verification, in-memory authentication (including
+    PAM `keyboard-interactive` and Android BC crypto bindings), private SFTP
+    staging, timed command execution and redacted result parsing.
   - `profile`: deterministic client URIs from the exact installation bundle,
     desktop TXT/JSON exchange and portable password-encrypted server backups.
   - `probe`: direct TCP, TLS and QUIC checks through a socket provider,
-    ordered verdict synthesis and a coroutine fleet runner with four permits.
+    ordered verdict synthesis, best-effort `IpGeoLookup` / `RegionCatalog`
+    (attached post-synthesis as metadata only) and a coroutine fleet runner
+    with four permits.
 - `:app` — application ID `com.vpnautoinstall.android`, source namespace
   `com.vpnautoinstall.app`. `VpnAutoInstallApp` creates one `AppContainer`
-  and observes the process lifecycle. `MainActivity` owns the system prompts,
-  secure window and the locked/unlocked composition boundary.
+  and observes the process lifecycle through `BackgroundLockCoordinator`.
+  `MainActivity` owns the system prompts, isolated one-shot identity
+  confirmation (`IdentityPrompt`), secure window and locked/unlocked boundary.
   - `app.config`: `AppConfig` defines UI dimensions, preference and storage
     names, clipboard lifetime, and service IDs, progress and polling policy.
     These are build-time values, not mutable settings or credentials.
-  - `lock`: `BiometricHelper` and the process-local `LockController`.
-  - `ui`: Obsidian/Aurora Material 3 dark theme, Russian UI, bottom navigation
-    below 840 dp and a navigation rail at 840 dp or wider.
-  - `app.ui.components`: internal Obsidian/Aurora primitives for layout,
-    cards, headers, status, search, copy, confirmations, protocol selection,
-    steps, toggles, failures and empty states. Shapes and colors come from
-    Material 3 and Aurora; screen dimensions come from `AppConfig.Ui`.
+  - `lock`: `BiometricHelper`, `IdentityConfirmationGate`,
+    `BackgroundLockCoordinator` (bounded 60 s deferral only while an OS
+    identity prompt is active) and the process-local `LockController`.
+  - `ui`: Obsidian/Aurora Material 3 dark theme (1:1 Design Studio visual
+    parity), Russian UI, minimalist icon + fingerprint lock screen, bottom
+    navigation below 840 dp and a navigation rail at 840 dp or wider.
+  - `app.ui.components`: borderless 24 dp Obsidian/Aurora primitives for layout,
+    cards, headers, compact status pills, search/filter grids, `FlagBadge`,
+    `ActionButtons`, `EntryRow`, unified floating `AppToast` overlay (shared
+    between shell and `FormSheet` without layout shift), copy, confirmations,
+    protocol selection, steps, toggles, failures and empty states.
   - `app.ui.settings`: vault status, privacy controls, credential sheets,
     backup/import actions and document processing. The screen and SAF
     launcher contracts remain in `app.ui`, outside the section implementations.
   - `ui/util`: secure window handling, sensitive clipboard copying and
     shared host search and Russian name collation.
   - `ui/deploy`: direct SSH check, protocol configuration and live installation.
+  - `ui/ssh`: `SshAccessController` and `SshAccessSheet` for standalone SSH
+    verification, PAM authentication and explicit TOFU fingerprint approval.
   - `probe`: Android active-network sockets and a runner that combines
-    read-only SSH status or detection with direct device checks.
-  - `ui/diagnostics`: shared inspector panels, in-memory fleet results,
-    per-parameter explanations, profile shortcuts and local removal.
+    read-only SSH status or detection with direct device checks and GeoIP.
+  - `ui/diagnostics`: unified `ServerLibrary` projection (merging local records
+    and session-cached Vultr instances without duplicates), shared inspector
+    panels, in-memory fleet results, per-parameter explanations, profile
+    shortcuts and local removal.
   - `ui/qr`: ZXing QR display, paging, temporary brightness override, client
     intents and explicit plaintext profile export.
-  - `ui/vultr`: the account and VPS hub, inspector, purchase wizard and live
-    job detail. The inspector uses the read-only detector; deletion requires
-    both a warning and an exact hostname check against the current instance.
+  - `ui/vultr`: 2-step `VultrAccountSheet` (verify before save), session-cached
+    hub with split balance/VPS refresh and lazy plan loading, compact
+    `VpsHeroCard` + `VpsInspectorScreen` (VPN profiles first, deduplicated
+    management, read-only profile recovery and double-protected destroy via
+    exact hostname + `VpsDestroyGuard` + OS identity confirmation), purchase
+    wizard and live job detail.
   - `provisioning`: Room job checkpoints, a single process-wide coordinator,
     a non-exported dataSync service, and an SSH runner using the core planner.
   - `AssetScriptSource`: reads the five original Bash assets. The container
