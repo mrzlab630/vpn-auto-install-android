@@ -43,17 +43,16 @@ internal fun VultrSection(
     val colors = MaterialTheme.colorScheme
     val home = vm.route == VultrRoute.HUB
     BackHandler(enabled = !home) { vm.back() }
-    LaunchedEffect(vm, home) { if (home) vm.refresh() }
+    LaunchedEffect(vm) { vm.ensureLoaded() }
+    LaunchedEffect(revision) {
+        if (home && vm.accountsLoaded) vm.refreshLibrary()
+    }
     Column(
         Modifier.screenWidth().fillMaxHeight().padding(horizontal = KitTokens.ScreenPadding)
             .padding(top = KitTokens.ScreenPadding),
         verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
     ) {
-        ScreenHeader(vm.route.title, onLock, onBack = if (home) null else vm::back, cloud = true) {
-            if (home) IconButton(onClick = { vm.refresh() }, enabled = !vm.busy) {
-                Icon(Icons.Outlined.Refresh, "Обновить", tint = colors.secondary)
-            }
-        }
+        ScreenHeader(vm.route.title, onLock, onBack = if (home) null else vm::back, cloud = true)
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.secondary)
         key(vm.route) {
             when (vm.route) {
@@ -86,7 +85,10 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
             contentPadding = PaddingValues(bottom = 100.dp),
         ) {
             vm.error?.let { error ->
-                item { ErrorBanner(error) { vm.refresh() } }
+                item {
+                    if (vm.accountsLoaded) ErrorBanner(error)
+                    else ErrorBanner(error, onRetry = vm::ensureLoaded)
+                }
             }
             if (vm.accounts.isEmpty()) {
                 if (vm.accountsLoaded && !vm.busy && vm.error == null) {
@@ -108,9 +110,17 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
                             Text(vm.accounts[vm.accountId].orEmpty(), Modifier.weight(1f), color = colors.secondary)
                             TextButton(onClick = { adding = true }, enabled = !vm.busy) { Text("+ Аккаунт") }
                         }
-                        Text(if (balance != null && balance < 0) "Кредит" else "Баланс")
-                        Text(money(balance?.let { abs(it) }), style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(if (balance != null && balance < 0) "Кредит" else "Баланс")
+                                Text(money(balance?.let { abs(it) }), style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(onClick = vm::refreshBalance, enabled = !vm.refreshingBalance) {
+                                RefreshIcon(vm.refreshingBalance, "Обновить баланс")
+                            }
+                        }
+                        vm.balanceError?.let { ErrorBanner(it) }
                         Text("Текущие расходы: ${money(vm.info?.pendingCharges)}   ·   VPS: ${vm.instances.size}",
                             style = MaterialTheme.typography.bodyMedium)
                     }
@@ -123,6 +133,14 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
                     }
                 }
                 item {
+                    SectionHeader("Серверы Vultr") {
+                        TextButton(onClick = vm::refreshInstances, enabled = !vm.refreshingInstances) {
+                            RefreshIcon(vm.refreshingInstances, "Обновить список VPS")
+                            Spacer(Modifier.width(KitTokens.CompactGap))
+                            Text("Обновить", color = colors.secondary)
+                        }
+                    }
+                    vm.instancesError?.let { ErrorBanner(it) }
                     SearchAndFilterBar(
                         vm.search, { vm.search = it }, "Имя, IP или регион",
                         InstanceFilter.entries, vm.filter, { it.title }, { vm.filter = it },
@@ -138,7 +156,7 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
                         }
                     }
                 }
-                if (filtered.isEmpty() && !vm.busy && vm.error == null) item {
+                if (filtered.isEmpty() && !vm.busy && !vm.refreshingInstances && vm.instancesError == null) item {
                     Detail(if (vm.instances.isEmpty()) "На аккаунте пока нет VPS." else "Ничего не найдено.")
                 }
                 items(filtered, key = { it.id }) { server -> InstanceCard(vm, server) }
@@ -154,7 +172,17 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
     }
     if (adding) VultrAccountSheet(existing = false, dismiss = { adding = false }, save = vm::saveAccount) { id ->
         onVaultChanged()
-        vm.openAccount(id)
+        vm.selectAccount(id)
+    }
+}
+
+@Composable
+private fun RefreshIcon(refreshing: Boolean, description: String) {
+    val tint = MaterialTheme.colorScheme.secondary
+    if (refreshing) {
+        CircularProgressIndicator(Modifier.size(20.dp), color = tint, strokeWidth = 2.dp)
+    } else {
+        Icon(Icons.Outlined.Refresh, description, tint = tint)
     }
 }
 
@@ -162,7 +190,7 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
 internal fun AccountPicker(vm: VultrViewModel) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
         vm.accounts.forEach { (id, name) ->
-            FilterChip(vm.accountId == id, { vm.refresh(id) }, label = { Text(name) }, enabled = !vm.busy)
+            FilterChip(vm.accountId == id, { vm.selectAccount(id) }, label = { Text(name) }, enabled = !vm.busy)
         }
     }
 }

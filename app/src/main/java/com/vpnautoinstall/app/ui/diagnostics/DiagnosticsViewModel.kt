@@ -8,17 +8,18 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vpnautoinstall.app.VpnAutoInstallApp
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
-import com.vpnautoinstall.core.cloud.VultrClient
 import com.vpnautoinstall.core.model.Diagnostics
+import com.vpnautoinstall.core.model.VultrInstance
 import com.vpnautoinstall.core.profile.DesktopInterop
 import com.vpnautoinstall.core.util.runCatchingNonCancellation
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
+
+internal fun cloudInventory(snapshot: Map<String, List<VultrInstance>>): List<CloudRef> =
+    snapshot.flatMap { (id, instances) -> instances.map { CloudRef(id, it) } }
 
 internal class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as VpnAutoInstallApp).container
@@ -37,6 +38,9 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         private set
     var discovering by mutableStateOf(false)
         private set
+    private var localRows: List<ServerRow>? = null
+    private var cloudCache: List<CloudRef> = emptyList()
+    private var cloudLoaded = false
     private var discovery: Job? = null
     private var batch: Job? = null
 
@@ -56,6 +60,9 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         batch = null
         checking = emptySet()
         completed = 0
+        localRows = null
+        cloudCache = emptyList()
+        cloudLoaded = false
         servers = null
         results = emptyMap()
         failed = false
@@ -67,37 +74,48 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         super.onCleared()
     }
 
-    suspend fun reload() {
-        discovery?.cancel()
-        discovering = false
+    fun syncCloudCache(snapshot: Map<String, List<VultrInstance>>) {
+        if (container.lock.isLocked.value) return
+        // This is the complete session snapshot, including accounts that now have zero VPS.
+        cloudCache = cloudInventory(snapshot)
+        cloudLoaded = snapshot.isNotEmpty()
+        localRows?.let { servers = ServerLibrary.merge(it, cloudCache) }
+    }
+
+    suspend fun reload(
+        forceCloud: Boolean = false,
+        sharedCloud: Map<String, List<VultrInstance>> = emptyMap(),
+        requestInstances: ((String, Boolean) -> Job?)? = null,
+    ) {
         failed = false
+        if (sharedCloud.isNotEmpty()) syncCloudCache(sharedCloud)
         runCatchingNonCancellation {
             container.withVault { repository ->
                 val data = repository.load()
-                Triple(data.servers.map(ServerLibrary::local), data.vultrAccounts, data.proxy)
+                data.servers.map(ServerLibrary::local) to data.vultrAccounts.map { it.id }
             }
-        }.onSuccess { (rows, accounts, proxy) ->
+        }.onSuccess { (rows, accounts) ->
             if (container.lock.isLocked.value) return
-            servers = rows
+            localRows = rows
+            servers = ServerLibrary.merge(rows, cloudCache)
             val ids = rows.mapTo(mutableSetOf()) { it.id }
             results = results.filterKeys { it in ids }
-            discovering = accounts.isNotEmpty()
+
+            // The detail screen only needs local edits. Discovery belongs to the library,
+            // and its requests outlive the composable that started them.
+            if (requestInstances == null || discovery?.isActive == true) return
+            val pending = accounts.filter { forceCloud || !cloudLoaded || it !in sharedCloud }
+            if (pending.isEmpty()) return
+            discovering = true
             discovery = viewModelScope.launch {
-                val inventory = mutableListOf<CloudRef>()
-                for (account in accounts) {
-                    ensureActive()
-                    if (container.lock.isLocked.value) return@launch
-                    val refs = runCatchingNonCancellation {
-                        runInterruptible(Dispatchers.IO) {
-                            VultrClient(account.apiKey, proxy).listInstances().map { CloudRef(account.id, it) }
-                        }
-                    }.getOrNull().orEmpty()
-                    inventory.addAll(refs)
-                }
-                ensureActive()
-                if (!container.lock.isLocked.value) {
-                    servers = ServerLibrary.merge(rows, inventory)
-                    discovering = false
+                try {
+                    for (id in pending) {
+                        ensureActive()
+                        if (container.lock.isLocked.value) break
+                        requestInstances(id, forceCloud)?.join()
+                    }
+                } finally {
+                    if (isActive) discovering = false
                 }
             }
         }.onFailure {
@@ -153,10 +171,9 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
                 installBundles = snapshot.installBundles - id,
             ))
         }
-        discovery?.cancel()
-        discovering = false
         results = results - id
-        servers = servers?.filterNot { it.id == id }
+        localRows = localRows?.filterNot { it.id == id }
+        servers = localRows?.let { ServerLibrary.merge(it, cloudCache) }
         return true
     }
 }

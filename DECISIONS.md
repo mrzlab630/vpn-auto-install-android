@@ -50,3 +50,8 @@
 - **Context:** Existing VPS installs have no local profiles, and API keys were saved before explicit verification.
 - **Decision:** Split Vultr key entry into verify then save with invalidation on edit. Recover client profiles by reading fixed config paths over bounded SSH, deriving REALITY `pbk` in memory and never persisting/logging the private key or raw configs.
 - **Consequences:** Profile recovery requires verified SSH access with explicit TOFU pin approval. The unified Servers list is a projection merging vault records with live cloud inventory, never a second store; Room/DataStore hold no new secrets.
+
+## 2026-12-23 — Share one session-scoped cloud snapshot; split Vultr balance from instances (android-ux-v3)
+- **Context:** Re-entering tabs re-issued `account()`, `listInstances()` and `plans()`, and the Servers list duplicated instance discovery.
+- **Decision:** Keep per-account `info`/`instances` caches in `VultrViewModel` cleared on lock, expose a read-only `cloudSnapshot`, and have `DiagnosticsViewModel` merge it into its library with no network. Balance and instance refreshes are independent jobs; `plans()` loads lazily in the wizard only.
+- **Consequences:** Tab switches and cached `openInstance` cost 0 network calls. First Servers open may still fetch an account not yet listed. Failed instance fetches are only retried by an explicit refresh; nothing new is persisted to Room or DataStore.

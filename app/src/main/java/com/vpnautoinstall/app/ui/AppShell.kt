@@ -30,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +50,7 @@ import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.config.AppConfig.Ui
 import com.vpnautoinstall.app.ui.components.*
 import com.vpnautoinstall.app.ui.deploy.DirectDeployWizardScreen
+import com.vpnautoinstall.app.ui.diagnostics.DiagnosticsViewModel
 import com.vpnautoinstall.app.ui.diagnostics.ServerDiagnosticsScreen
 import com.vpnautoinstall.app.ui.qr.QrExportScreen
 import com.vpnautoinstall.app.ui.vultr.VultrSection
@@ -71,6 +73,9 @@ internal fun AppShell(
     loadSummary: suspend () -> VaultSummary,
 ) {
     val vultrVm: VultrViewModel = viewModel()
+    val diagnostics: DiagnosticsViewModel = viewModel()
+    val cloudSnapshot = vultrVm.cloudSnapshot
+    LaunchedEffect(cloudSnapshot) { diagnostics.syncCloudCache(cloudSnapshot) }
     var vaultRev by remember { mutableIntStateOf(0) }
     val revision = documents.revision + vaultRev
     fun vaultChanged() { vaultRev++ }
@@ -169,12 +174,15 @@ internal fun AppShell(
                                     .verticalScroll(rememberScrollState()).padding(KitTokens.ScreenPadding),
                                 verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
                             ) {
-                                ScreenHeader(stringResource(selected.title), onLock)
                                 if (selected == Tab.Servers) {
-                                    ServersScreen(revision, onDeploy = { direct = true },
-                                        onQr = { openQr(it) }, onInspect = { inspectedId = it }, onOpenCloud = ::openCloud)
-                                } else VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary,
-                                    vultrVm, ::vaultChanged)
+                                    ServersScreen(revision, cloudSnapshot, vultrVm::requestInstances, onLock,
+                                        onDeploy = { direct = true }, onQr = { openQr(it) }, onInspect = { inspectedId = it },
+                                        onOpenCloud = ::openCloud, diagnostics = diagnostics)
+                                } else {
+                                    ScreenHeader(stringResource(selected.title), onLock)
+                                    VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary,
+                                        vultrVm, ::vaultChanged)
+                                }
                             }
                         }
                     }

@@ -11,6 +11,30 @@ class ServerLibraryTest {
     )
     private val ref = CloudRef("a", instance)
 
+    @Test fun replacingAnAccountWithAnEmptyListRemovesOnlyItsCloudRows() {
+        val snapshot = mapOf("a" to listOf(instance), "b" to listOf(instance.copy(region = "fra")))
+        val initial = ServerLibrary.merge(emptyList(), cloudInventory(snapshot))
+        assertEquals(listOf("cloud:a:i", "cloud:b:i"), initial.map { it.id })
+        val updated = snapshot + ("a" to emptyList<VultrInstance>())
+        val remaining = ServerLibrary.merge(emptyList(), cloudInventory(updated)).single()
+        assertEquals("cloud:b:i", remaining.id)
+        assertEquals("fra", remaining.cloud?.region)
+        assertFalse(cloudInventory(updated).toString().contains("not-for-ui"))
+    }
+
+    @Test fun remergeUsesOriginalLocalRowsAndDropsStaleCloudState() {
+        val local = ServerLibrary.local(ServerRecord(name = "ssh", host = instance.mainIp))
+        val snapshot = mapOf("a" to listOf(instance))
+        val linked = ServerLibrary.merge(listOf(local), cloudInventory(snapshot)).single()
+        assertEquals(true, linked.running)
+        val moved = instance.copy(mainIp = "192.0.2.2", powerStatus = "stopped")
+        val next = ServerLibrary.merge(listOf(local), cloudInventory(mapOf("a" to listOf(moved))))
+        assertEquals(local, next.first())
+        assertEquals(false, next.last().running)
+        assertTrue(next.last().cloudOnly)
+        assertEquals(listOf(local), ServerLibrary.merge(listOf(local), cloudInventory(emptyMap())))
+    }
+
     @Test fun explicitLinkWinsOverRecycledAddressAndRefreshesRegion() {
         val record = ServerRecord(
             name = "saved", host = "192.0.2.2", cloud = ref.cloud.copy(region = "old"),

@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,6 +26,9 @@ import com.vpnautoinstall.app.ui.util.HostFilter
 import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.ProbeState
 import com.vpnautoinstall.core.model.VpnProtocol
+import com.vpnautoinstall.core.model.VultrInstance
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 private enum class ServerFilter(val label: String) {
     ALL("Все"), VULTR("Vultr"), SSH("SSH"), PROBLEMS("Проблемы"),
@@ -44,6 +48,9 @@ private enum class ServerFilter(val label: String) {
 @Composable
 internal fun ServersScreen(
     revision: Int,
+    cloudSnapshot: Map<String, List<VultrInstance>>,
+    requestInstances: (String, Boolean) -> Job?,
+    onLock: () -> Unit,
     onDeploy: () -> Unit,
     onQr: (String) -> Unit,
     onInspect: (String) -> Unit,
@@ -53,7 +60,19 @@ internal fun ServersScreen(
 ) {
     val active by diagnostics.active.collectAsStateWithLifecycle()
     var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(revision, active, vm.savedId, attempt) { diagnostics.reload() }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(revision, active, vm.savedId, attempt) {
+        diagnostics.reload(forceCloud = false, sharedCloud = cloudSnapshot, requestInstances = requestInstances)
+    }
+
+    ScreenHeader(stringResource(R.string.servers), onLock) {
+        IconButton(
+            enabled = !diagnostics.discovering,
+            onClick = { scope.launch { diagnostics.reload(forceCloud = true, requestInstances = requestInstances) } },
+        ) {
+            Icon(Icons.Outlined.Refresh, "Обновить список серверов", tint = MaterialTheme.colorScheme.primary)
+        }
+    }
 
     Button(onClick = onDeploy, modifier = Modifier.testTag("screen_servers").fillMaxWidth()) {
         Icon(Icons.Outlined.Add, null)

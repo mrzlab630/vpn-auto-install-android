@@ -2,7 +2,9 @@ package com.vpnautoinstall.app.ui.vultr
 
 import android.app.Application
 import android.os.Build
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -43,6 +45,7 @@ import com.vpnautoinstall.core.ssh.SshExecutor
 import com.vpnautoinstall.core.ssh.SshSessionFactory
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -133,13 +136,26 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         private set
     var accountId by mutableStateOf("")
         private set
-    var info by mutableStateOf<AccountInfo?>(null)
-        private set
-    var instances by mutableStateOf<List<VultrInstance>>(emptyList())
-        private set
-    var library by mutableStateOf<Map<String, List<String>>>(emptyMap())
-        private set
+    private val cachedInfo = mutableStateMapOf<String, AccountInfo>()
+    private val cachedInstances = mutableStateMapOf<String, List<VultrInstance>>()
+    private val balanceJobs = mutableStateMapOf<String, Job>()
+    private val instanceJobs = mutableStateMapOf<String, Job>()
+    private val balanceErrors = mutableStateMapOf<String, String>()
+    private val instanceErrors = mutableStateMapOf<String, String>()
+    val cloudSnapshot get() = cachedInstances.toMap()
+    val info get() = cachedInfo[accountId]
+    val instances get() = cachedInstances[accountId].orEmpty()
+    val refreshingBalance get() = accountId in balanceJobs
+    val refreshingInstances get() = accountId in instanceJobs
+    val balanceError get() = balanceErrors[accountId]
+    val instancesError get() = instanceErrors[accountId]
     private var summaries by mutableStateOf<List<LinkedServerSummary>>(emptyList())
+    val library by derivedStateOf {
+        instances.mapNotNull { server ->
+            val records = linked(server)
+            if (records.isEmpty()) null else server.id to records.map { it.protocol }
+        }.toMap()
+    }
     var savedNotice by mutableStateOf<String?>(null)
         private set
     var search by mutableStateOf("")
@@ -175,6 +191,25 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
                 if (locked) clearSession()
             }
         }
+        // A purchase may finish while another tab is visible. Viewing an old job, on
+        // the other hand, must not trigger a cloud refresh when leaving progress.
+        viewModelScope.launch {
+            var running = active.value
+            active.collect { current ->
+                val finished = running - current
+                running = current
+                if (finished.isNotEmpty() && !container.lock.isLocked.value) {
+                    if (accountsLoaded) refreshLibrary()
+                    for (id in finished) {
+                        val job = runCatchingNonCancellation { container.jobs.get(id) }.getOrNull() ?: continue
+                        val instanceId = job.instanceId ?: continue
+                        if (job.osId != 0 && cachedInstances[job.accountId]?.none { it.id == instanceId } == true) {
+                            requestInstances(job.accountId, force = true)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun clearSession() {
@@ -189,9 +224,14 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         accountsLoaded = false
         accounts = emptyMap()
         accountId = ""
-        info = null
-        instances = emptyList()
-        library = emptyMap()
+        balanceJobs.values.forEach { it.cancel() }
+        instanceJobs.values.forEach { it.cancel() }
+        balanceJobs.clear()
+        instanceJobs.clear()
+        balanceErrors.clear()
+        instanceErrors.clear()
+        cachedInfo.clear()
+        cachedInstances.clear()
         summaries = emptyList()
         savedNotice = null
         search = ""
@@ -237,14 +277,14 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    private suspend fun client() = container.withVault { repository ->
+    private suspend fun client(id: String = accountId) = container.withVault { repository ->
         val snapshot = repository.load()
-        val account = snapshot.vultrAccounts.single { it.id == accountId }
+        val account = snapshot.vultrAccounts.single { it.id == id }
         VultrClient(account.apiKey, snapshot.proxy)
     }
 
-    suspend fun saveAccount(existingId: String?, name: String, key: SecretString): String =
-        container.withVault { repository ->
+    suspend fun saveAccount(existingId: String?, name: String, key: SecretString): String {
+        val (id, names) = container.withVault { repository ->
             val data = repository.load()
             val account = VultrAccount(existingId ?: UUID.randomUUID().toString(), name, key)
             val updated = if (existingId == null) data.vultrAccounts + account else {
@@ -252,51 +292,135 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
                 data.vultrAccounts.map { if (it.id == existingId) account else it }
             }
             repository.save(data.copy(vultrAccounts = updated))
-            account.id
+            account.id to updated.associate { it.id to it.name }
         }
+        container.lock.requireAccess()
+        invalidateAccount(id)
+        accounts = names
+        accountsLoaded = true
+        if (accountId.isEmpty() || accountId == id) {
+            accountId = id
+            plans = emptyList()
+            selected = null
+            route = VultrRoute.HUB
+        }
+        requestInstances(id, force = false)
+        return id
+    }
 
-    fun openAccount(id: String) = perform { load(id) }
-    fun refresh(id: String = accountId) = perform { load(id) }
+    private fun invalidateAccount(id: String) {
+        balanceJobs.remove(id)?.cancel()
+        instanceJobs.remove(id)?.cancel()
+        balanceErrors.remove(id)
+        instanceErrors.remove(id)
+        cachedInfo.remove(id)
+        cachedInstances.remove(id)
+    }
+
+    fun ensureLoaded() {
+        if (route != VultrRoute.HUB || busy || container.lock.isLocked.value) return
+        if (!accountsLoaded) {
+            perform {
+                refreshLibrary()
+                if (route == VultrRoute.HUB) loadMissing()
+            }
+        } else loadMissing()
+    }
+
+    private fun loadMissing() {
+        if (accountId !in accounts) return
+        if (info == null && balanceError == null) refreshBalance()
+        requestInstances(accountId, force = false)
+    }
+
+    fun selectAccount(id: String) {
+        if (busy || id !in accounts || container.lock.isLocked.value) return
+        switchAccount(id)
+        loadMissing()
+    }
+
+    private fun switchAccount(id: String) {
+        if (accountId != id) {
+            accountId = id
+            plans = emptyList()
+            available = emptyList()
+        }
+        error = null
+    }
+
+    fun refreshBalance() {
+        val id = accountId
+        if (id.isEmpty() || refreshingBalance || container.lock.isLocked.value) return
+        balanceErrors.remove(id)
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val api = client(id)
+                val value = runInterruptible(Dispatchers.IO) { api.account() }
+                if (!container.lock.isLocked.value) cachedInfo[id] = value
+            } catch (failure: Exception) {
+                ensureActive()
+                balanceErrors[id] = (failure as? CloudError)?.message ?: "Не удалось обновить баланс."
+            } finally {
+                if (isActive) balanceJobs.remove(id)
+            }
+        }
+        balanceJobs[id] = job
+        job.start()
+    }
+
+    fun refreshInstances() {
+        requestInstances(accountId, force = true)
+    }
+
+    // Servers and Vultr join the same request, even if the user switches tabs mid-download.
+    fun requestInstances(id: String, force: Boolean): Job? {
+        if (id.isEmpty() || container.lock.isLocked.value) return null
+        instanceJobs[id]?.let { return it }
+        if (!force && (id in cachedInstances || id in instanceErrors)) return null
+        instanceErrors.remove(id)
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val api = client(id)
+                val rows = runInterruptible(Dispatchers.IO) {
+                    api.listInstances().map { it.copy(defaultPassword = null) }
+                }
+                if (!container.lock.isLocked.value) {
+                    cachedInstances[id] = rows
+                    if (force && id == accountId) refreshLibrary()
+                }
+            } catch (failure: Exception) {
+                ensureActive()
+                instanceErrors[id] = (failure as? CloudError)?.message ?: "Не удалось обновить список VPS."
+            } finally {
+                if (isActive) instanceJobs.remove(id)
+            }
+        }
+        instanceJobs[id] = job
+        job.start()
+        return job
+    }
 
     fun openInstance(id: String, instanceId: String) {
+        if (container.lock.isLocked.value) return
         navigation?.cancel()
         navigation = viewModelScope.launch {
             operation?.join()
-            perform {
+            val cached = cachedInstances[id]?.singleOrNull { it.id == instanceId }
+            if (cached != null) {
+                switchAccount(id)
+                inspect(cached)
+            } else perform {
                 route = VultrRoute.HUB
-                load(id, instanceId)
+                if (!accountsLoaded) refreshLibrary()
+                if (id !in accounts) throw CloudError("Аккаунт Vultr не найден.")
+                switchAccount(id)
+                requestInstances(id, force = true)?.join()
+                if (instancesError == null) {
+                    inspect(instances.singleOrNull { it.id == instanceId }
+                        ?: throw CloudError("Сервер не найден в аккаунте Vultr."))
+                }
             }
         }
-    }
-
-    private suspend fun load(id: String, open: String? = null) {
-        val names = container.withVault { repository ->
-            repository.load().vultrAccounts.associate { it.id to it.name }
-        }
-        accounts = names
-        accountsLoaded = true
-        if (open != null && id !in names) throw CloudError("Аккаунт Vultr не найден.")
-        val newId = id.takeIf { it in names } ?: names.keys.firstOrNull().orEmpty()
-        if (accountId != newId) {
-            instances = emptyList()
-            plans = emptyList()
-            library = emptyMap()
-            info = null
-            accountId = newId
-        }
-        if (accountId.isEmpty()) return
-        val api = client()
-        if (open == null) info = runInterruptible(Dispatchers.IO) { api.account() }
-        instances = runInterruptible(Dispatchers.IO) {
-            api.listInstances().map { it.copy(defaultPassword = null) }
-        }
-        if (open != null) {
-            inspect(instances.singleOrNull { it.id == open } ?: throw CloudError("Сервер не найден в аккаунте Vultr."))
-            // The inspector loads its own local summaries. Do not gate SSH on balance or catalog access.
-            return
-        }
-        refreshLibrary()
-        plans = runInterruptible(Dispatchers.IO) { api.plans() }
     }
 
     fun linked(server: VultrInstance): List<LinkedServerSummary> {
@@ -307,20 +431,21 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     suspend fun refreshLibrary() {
         runCatchingNonCancellation {
             container.withVault { repository ->
-                repository.load().servers.map { record ->
+                val data = repository.load()
+                data.vultrAccounts.associate { it.id to it.name } to data.servers.map { record ->
                     LinkedServerSummary(
                         record.id, record.name, record.host, record.cloud, record.protocolLabel,
                         record.result?.profiles.orEmpty().map { it.name }, record.hasSsh,
                     )
                 }
             }
-        }.onSuccess { rows ->
+        }.onSuccess { (names, rows) ->
             if (!container.lock.isLocked.value) {
+                for (id in accounts.keys - names.keys) invalidateAccount(id)
+                accounts = names
+                accountsLoaded = true
+                if (accountId !in names) switchAccount(names.keys.firstOrNull().orEmpty())
                 summaries = rows
-                library = instances.mapNotNull { server ->
-                    val records = linked(server)
-                    if (records.isEmpty()) null else server.id to records.map { it.protocol }
-                }.toMap()
             }
         }.onFailure {
             if (!container.lock.isLocked.value) error = "Не удалось обновить библиотеку серверов."
@@ -359,13 +484,12 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         if (route == VultrRoute.WIZARD && wizard.step > 1) {
             wizard = wizard.copy(step = wizard.step - 1)
         } else {
-            val reload = route == VultrRoute.PROGRESS
             route = VultrRoute.HUB
             selected = null
             detection = null
             diagnostics = null
             hostChallenge = null
-            if (reload) refresh()
+            if (accountsLoaded) loadMissing() else ensureLoaded()
         }
         error = null
     }
@@ -487,7 +611,8 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         if (hostname != confirmation) throw CloudError("Имя сервера изменилось. Обновите список Vultr.")
         container.lock.requireAccess()
         runInterruptible(Dispatchers.IO) { api.deleteInstance(server.id) }
-        instances = instances.filterNot { it.id == server.id }
+        instanceJobs.remove(accountId)?.cancel()
+        cachedInstances[accountId] = instances.filterNot { it.id == server.id }
         back()
     }
 
