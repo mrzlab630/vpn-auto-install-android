@@ -43,6 +43,7 @@ internal fun VpsInspectorScreen(
     var sheet by remember(server.id) { mutableStateOf<InspectorSheet?>(null) }
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val toast = LocalAppToast.current
     val scope = rememberCoroutineScope()
     var destroyError by remember(server.id) { mutableStateOf<String?>(null) }
     val confirming by identityGate.pending.collectAsState()
@@ -50,6 +51,12 @@ internal fun VpsInspectorScreen(
         onDispose { identityGate.cancelPending() }
     }
     LaunchedEffect(vm.accountId, server.id, revision) { vm.refreshLibrary() }
+    LaunchedEffect(vm.savedNotice) {
+        vm.savedNotice?.let { notice ->
+            toast.show(notice, ToastTone.OK)
+            vm.consumeNotice()
+        }
+    }
     val cloud = CloudRef(vm.accountId, server).cloud
     val linked = vm.linked(server)
     val ssh = linked.firstOrNull { it.hasSsh }
@@ -110,7 +117,6 @@ internal fun VpsInspectorScreen(
                 Text("Ссылки и QR-коды дают доступ к VPN. Передавайте их только доверенным людям.",
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
-            vm.savedNotice?.let { StatusPill(it, Tone.OK) }
         }
         vm.error?.let { ErrorBanner(it) }
         DiagnosticsPanel(

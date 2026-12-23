@@ -65,3 +65,8 @@
 - **Context:** The user asked for a minimal lock screen: only the logo, which is also the unlock button.
 - **Decision:** The locked state renders one `lock_unlock_button` Surface (`ic_shield_launcher`) labelled through `contentDescription` `Разблокировать VPN AutoInstall` and `Role.Button`. `ErrorBanner` and security settings appear only when an auth error exists. `FLAG_SECURE` is unchanged.
 - **Consequences:** Instrumentation asserts the description and the absence of visible lock text. Future lock-screen text or badges require updating `AdaptiveShellTest` and `HardwareVaultAndUiTest`.
+
+## 2026-12-23 — Float transient feedback and expose one fingerprint unlock control (android-ux-v5)
+- **Context:** Inline confirmations moved controls during use, and a shell overlay alone cannot appear above a modal sheet's window. The lock screen needs a recognizable unlock action without visible instructions.
+- **Decision:** Share one in-memory `AppToastState` between the shell, document launchers and form sheets. Each message replaces the previous one; only its own timeout can clear it after 2.4 seconds. The active sheet renders the pill instead of the shell. Clear it on lock and keep actionable errors inline.
+- **Consequences:** Feedback does not change content measurements, queue messages or expose copied values. The unboxed app icon and fingerprint button both invoke the existing unlock callback, but only the fingerprint button exposes the unlock description and `lock_unlock_button` tag. This supersedes the logo-only layout without changing authentication.

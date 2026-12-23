@@ -43,8 +43,7 @@ private fun SshKeysSheet(container: AppContainer, dismiss: () -> Unit) {
     var keys by remember { mutableStateOf<List<SshPublicInfo>>(emptyList()) }
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val toast = LocalAppToast.current
     var attempt by remember { mutableIntStateOf(0) }
     var loadFailed by remember { mutableStateOf(false) }
     LaunchedEffect(attempt) {
@@ -72,14 +71,10 @@ private fun SshKeysSheet(container: AppContainer, dismiss: () -> Unit) {
             }
         }
         if (loadFailed) ErrorBanner(stringResource(R.string.vault_error)) { attempt++ }
-        error?.let { ErrorBanner(it) }
-        notice?.let { StatusPill(it, Tone.OK) }
         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Имя нового ключа") })
         PrimaryPillButton("Создать Ed25519", onClick = {
             val label = name.trim().ifBlank { "Ed25519 · ${keys.size + 1}" }
             busy = true
-            notice = null
-            error = null
             scope.launch {
                 try {
                     val created = container.withVault { repository ->
@@ -95,12 +90,12 @@ private fun SshKeysSheet(container: AppContainer, dismiss: () -> Unit) {
                         public
                     }
                     keys = keys + created
-                    notice = "Ключ сохранён."
+                    toast.show("SSH-ключ сохранён", ToastTone.OK)
                     name = ""
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    error = "Не удалось создать ключ."
+                    toast.show("Не удалось создать ключ", ToastTone.ERROR)
                 } finally {
                     busy = false
                 }

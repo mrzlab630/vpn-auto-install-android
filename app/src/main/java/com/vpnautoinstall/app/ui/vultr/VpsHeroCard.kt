@@ -25,15 +25,16 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun VpsHeroCard(server: VultrInstance, price: Double?, checkedFlag: String?) {
     val context = LocalContext.current
+    val toast = LocalAppToast.current
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val flag = checkedFlag.orEmpty().ifBlank { RegionCatalog.flagForVultrRegion(server.region) }
     var expanded by remember(server.id) { mutableStateOf(false) }
-    var copied by remember(server.id, server.mainIp) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(copied) {
-        if (copied == true) {
+    var copyCount by remember(server.id, server.mainIp) { mutableIntStateOf(0) }
+    LaunchedEffect(copyCount) {
+        if (copyCount > 0) {
             delay(2_000)
-            copied = null
+            copyCount = 0
         }
     }
     ObsidianCard {
@@ -56,15 +57,17 @@ internal fun VpsHeroCard(server: VultrInstance, price: Double?, checkedFlag: Str
                 Text(ip ?: "Ожидаем IP", fontFamily = FontFamily.Monospace, style = type.bodyMedium)
                 if (ip != null) {
                     IconButton(onClick = {
-                        copied = try {
+                        try {
                             SensitiveClipboard.copy(context, ip)
-                            true
+                            copyCount++
+                            toast.show("IPv4 скопирован", ToastTone.OK)
                         } catch (_: RuntimeException) {
-                            false
+                            copyCount = 0
+                            toast.show("Не удалось скопировать IPv4", ToastTone.ERROR)
                         }
                     }, modifier = Modifier.size(KitTokens.TouchTarget)) {
-                        Icon(if (copied == true) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                            if (copied == true) "IPv4 скопирован" else "Скопировать IPv4", tint = colors.primary)
+                        Icon(if (copyCount > 0) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            if (copyCount > 0) "IPv4 скопирован" else "Скопировать IPv4", tint = colors.primary)
                     }
                 }
             }
@@ -73,7 +76,6 @@ internal fun VpsHeroCard(server: VultrInstance, price: Double?, checkedFlag: Str
                 Text(if (expanded) "Свернуть" else "Подробности")
             }
         }
-        if (copied == false) ErrorBanner("Не удалось скопировать IPv4.")
         if (expanded) {
             RuleDivider()
             if (server.ipv6.isNotBlank() && server.ipv6 != "::") KeyValueCopyRow("IPv6", server.ipv6)

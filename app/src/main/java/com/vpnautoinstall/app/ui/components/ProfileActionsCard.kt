@@ -7,7 +7,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.QrCode
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,23 +54,22 @@ internal fun CompactVpnProfileRow(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var copied by remember(recordId, index) { mutableStateOf<Boolean?>(null) }
+    val toast = LocalAppToast.current
     fun export(share: Boolean) {
         scope.launch {
-            copied = try {
+            try {
                 val uri = profileUri(recordId, index)
                 if (share) {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, uri)
                     context.startActivity(Intent.createChooser(send, "Поделиться профилем"))
-                    null
                 } else {
                     SensitiveClipboard.copy(context, uri)
-                    true
+                    toast.show("Ссылка скопирована", ToastTone.OK)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                false
+                toast.show("Не удалось передать профиль", ToastTone.ERROR)
             }
         }
     }
@@ -86,8 +86,6 @@ internal fun CompactVpnProfileRow(
             ProfileButton(Icons.Outlined.Share, "Подел.", "Поделиться") { export(true) }
         }
     }
-    if (copied == true) StatusPill("Ссылка скопирована.", Tone.OK)
-    if (copied == false) ErrorBanner("Не удалось передать профиль.")
 }
 
 @Composable

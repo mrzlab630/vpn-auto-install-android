@@ -27,9 +27,9 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -107,7 +107,6 @@ internal fun AppShell(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= Ui.NAV_RAIL_BREAKPOINT_DP.dp
         Scaffold(
-            snackbarHost = { SnackbarHost(documents.snackbar) },
             bottomBar = {
                 if (!wide) {
                     NavigationBar(modifier = Modifier.testTag("nav_bar"),
@@ -132,62 +131,70 @@ internal fun AppShell(
                 }
             },
         ) { padding ->
-            Row(Modifier.fillMaxSize().padding(padding)) {
-                if (wide) {
-                    NavigationRail(
-                        modifier = Modifier.testTag("nav_rail"),
-                        containerColor = colors.surfaceContainer,
-                        windowInsets = WindowInsets(0, 0, 0, 0),
-                    ) {
-                        Spacer(Modifier.height(KitTokens.ScreenPadding))
-                        Tab.entries.forEach { tab ->
-                            NavigationRailItem(
-                                modifier = Modifier.testTag(tab.tag),
-                                selected = tab == selected,
-                                onClick = { select(tab) },
-                                icon = { Icon(tab.icon, null) },
-                                label = {
-                                    Text(stringResource(tab.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = accent,
-                                    selectedTextColor = accent,
-                                    indicatorColor = indicator,
-                                ),
-                            )
-                        }
-                    }
-                }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                    key(selected) {
-                        val serverId = qr
-                        val inspected = inspectedId
-                        if (serverId != null) {
-                            QrExportScreen(serverId, documents, onBack = { qr = null }, onLock = onLock, initialIndex = qrIndex)
-                        } else if (selected == Tab.Vultr) {
-                            VultrSection(onLock, ::openQr, vultrVm, identityGate, isUnlocked,
-                                documents, revision, ::vaultChanged)
-                        } else if (selected == Tab.Servers && direct) {
-                            DirectDeployWizardScreen(onExit = { direct = false }, onLock = onLock, onQr = { openQr(it) })
-                        } else if (selected == Tab.Servers && inspected != null) {
-                            ServerDiagnosticsScreen(inspected, onBack = { inspectedId = null }, onLock = onLock,
-                                onQr = { openQr(inspected, it) }, onOpenVultr = ::openCloud, onVaultChanged = ::vaultChanged)
-                        } else if (selected == Tab.Servers) {
-                            ServersScreen(revision, cloudSnapshot, vultrVm::requestInstances, onLock,
-                                onDeploy = { direct = true }, onQr = { openQr(it) }, onInspect = { inspectedId = it },
-                                onOpenCloud = ::openCloud, diagnostics = diagnostics)
-                        } else {
-                            Column(
-                                Modifier.screenWidth()
-                                    .verticalScroll(rememberScrollState()).padding(KitTokens.ScreenPadding),
-                                verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap),
+            CompositionLocalProvider(LocalAppToast provides documents.toast) {
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    Row(Modifier.fillMaxSize()) {
+                        if (wide) {
+                            NavigationRail(
+                                modifier = Modifier.testTag("nav_rail"),
+                                containerColor = colors.surfaceContainer,
+                                windowInsets = WindowInsets(0, 0, 0, 0),
                             ) {
-                                ScreenHeader(stringResource(selected.title), onLock)
-                                VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary,
-                                    vultrVm, ::vaultChanged)
+                                Spacer(Modifier.height(KitTokens.ScreenPadding))
+                                Tab.entries.forEach { tab ->
+                                    NavigationRailItem(
+                                        modifier = Modifier.testTag(tab.tag),
+                                        selected = tab == selected,
+                                        onClick = { select(tab) },
+                                        icon = { Icon(tab.icon, null) },
+                                        label = {
+                                            Text(stringResource(tab.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = accent,
+                                            selectedTextColor = accent,
+                                            indicatorColor = indicator,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                            key(selected) {
+                                val serverId = qr
+                                val inspected = inspectedId
+                                if (serverId != null) {
+                                    QrExportScreen(serverId, documents, onBack = { qr = null }, onLock = onLock, initialIndex = qrIndex)
+                                } else if (selected == Tab.Vultr) {
+                                    VultrSection(onLock, ::openQr, vultrVm, identityGate, isUnlocked,
+                                        documents, revision, ::vaultChanged)
+                                } else if (selected == Tab.Servers && direct) {
+                                    DirectDeployWizardScreen(onExit = { direct = false }, onLock = onLock, onQr = { openQr(it) })
+                                } else if (selected == Tab.Servers && inspected != null) {
+                                    ServerDiagnosticsScreen(inspected, onBack = { inspectedId = null }, onLock = onLock,
+                                        onQr = { openQr(inspected, it) }, onOpenVultr = ::openCloud, onVaultChanged = ::vaultChanged)
+                                } else if (selected == Tab.Servers) {
+                                    ServersScreen(revision, cloudSnapshot, vultrVm::requestInstances, onLock,
+                                        onDeploy = { direct = true }, onQr = { openQr(it) }, onInspect = { inspectedId = it },
+                                        onOpenCloud = ::openCloud, diagnostics = diagnostics)
+                                } else {
+                                    Column(
+                                        Modifier.screenWidth()
+                                            .verticalScroll(rememberScrollState()).padding(KitTokens.ScreenPadding),
+                                        verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap),
+                                    ) {
+                                        ScreenHeader(stringResource(selected.title), onLock)
+                                        VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary,
+                                            vultrVm, ::vaultChanged)
+                                    }
+                                }
                             }
                         }
                     }
+                    AppToastOverlay(
+                        documents.toast,
+                        Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),
+                    )
                 }
             }
         }

@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.R
 
 @Composable
@@ -67,14 +68,25 @@ internal fun ConfirmActionDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FormSheet(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val toast = LocalAppToast.current
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
-                .padding(horizontal = KitTokens.ScreenPadding).padding(bottom = KitTokens.SectionGap),
-            verticalArrangement = Arrangement.spacedBy(KitTokens.RowGap),
-        ) {
-            SectionHeader(title)
-            content()
+        DisposableEffect(toast) {
+            toast.sheetHosts++
+            onDispose { toast.sheetHosts-- }
+        }
+        Box(Modifier.fillMaxWidth().imePadding()) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = KitTokens.ScreenPadding).padding(bottom = KitTokens.SectionGap),
+                verticalArrangement = Arrangement.spacedBy(KitTokens.RowGap),
+            ) {
+                SectionHeader(title)
+                content()
+            }
+            AppToastOverlay(
+                toast, Modifier.matchParentSize().padding(horizontal = 20.dp, vertical = 16.dp),
+                isSheetHost = true,
+            )
         }
     }
 }

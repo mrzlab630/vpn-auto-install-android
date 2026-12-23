@@ -4,18 +4,18 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.vpnautoinstall.app.ui.components.AppToastState
 import com.vpnautoinstall.app.ui.components.ObsidianCard
 import com.vpnautoinstall.app.ui.components.RuleDivider
 import com.vpnautoinstall.app.ui.components.SectionHeader
+import com.vpnautoinstall.app.ui.components.ToastTone
 import com.vpnautoinstall.app.ui.settings.*
 import com.vpnautoinstall.app.ui.vultr.VultrViewModel
 import com.vpnautoinstall.core.model.CloudMeta
 import com.vpnautoinstall.core.model.VaultSettings
-import kotlinx.coroutines.launch
 
 data class VaultSummary(val servers: Int, val accounts: Int)
 
@@ -60,7 +60,7 @@ private val linkSaver = listSaver<ImportLink?, String>(
 
 internal class VaultDocuments(
     val revision: Int,
-    val snackbar: SnackbarHostState,
+    val toast: AppToastState,
     val launchImportFor: (ImportLink) -> Unit,
     val launch: (DocumentAction, String?) -> Unit,
 )
@@ -77,8 +77,8 @@ internal fun rememberVaultDocuments(locked: Boolean): VaultDocuments {
     var serverId by rememberSaveable { mutableStateOf<String?>(null) }
     var uri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val toast = remember { AppToastState() }
+    LaunchedEffect(locked) { if (locked) toast.dismiss() }
     val complete: (Uri?) -> Unit = {
         uri = it
         if (it == null) {
@@ -98,7 +98,7 @@ internal fun rememberVaultDocuments(locked: Boolean): VaultDocuments {
             complete(null)
             if (message != null) {
                 revision++
-                scope.launch { snackbar.showSnackbar(message) }
+                toast.show(message, ToastTone.OK)
             }
         }
     }
@@ -116,10 +116,10 @@ internal fun rememberVaultDocuments(locked: Boolean): VaultDocuments {
             }
         } catch (_: RuntimeException) {
             complete(null)
-            scope.launch { snackbar.showSnackbar("Не удалось открыть выбор файла.") }
+            toast.show("Не удалось открыть выбор файла", ToastTone.ERROR)
         }
     }
-    return VaultDocuments(revision, snackbar, { launch(DocumentAction.IMPORT, null, it) }) { request, id ->
+    return VaultDocuments(revision, toast, { launch(DocumentAction.IMPORT, null, it) }) { request, id ->
         launch(request, id)
     }
 }

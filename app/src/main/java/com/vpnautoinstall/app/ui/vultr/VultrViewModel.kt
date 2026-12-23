@@ -575,7 +575,11 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         error = null
         diagnostics = null
         hostChallenge = null
-        savedNotice = "Доступ SSH сохранён."
+        savedNotice = "Доступ SSH сохранён"
+    }
+
+    fun consumeNotice() {
+        savedNotice = null
     }
 
     fun recoverProfiles(onVaultChanged: () -> Unit) = perform {

@@ -63,8 +63,7 @@ internal fun QrExportScreen(
     var boost by remember { mutableStateOf(false) }
     var profiles by remember(serverId) { mutableStateOf<List<ClientLink>?>(null) }
     var index by remember(serverId) { mutableIntStateOf(0) }
-    var copied by remember(index) { mutableStateOf(false) }
-    var error by remember(index) { mutableStateOf<String?>(null) }
+    val toast = LocalAppToast.current
     var attempt by remember { mutableIntStateOf(0) }
     var loadFailed by remember(serverId) { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
@@ -100,12 +99,10 @@ internal fun QrExportScreen(
     }
 
     fun launch(intent: Intent) {
-        copied = false
-        error = null
         try {
             context.startActivity(intent)
         } catch (_: RuntimeException) {
-            error = "Не найдено приложение для открытия профиля."
+            toast.show("Не найдено приложение для открытия профиля", ToastTone.ERROR)
         }
     }
 
@@ -156,13 +153,11 @@ internal fun QrExportScreen(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KitTokens.CardGap)) {
                 TonalPillButton("Копировать", onClick = {
-                    error = null
-                    copied = try {
+                    try {
                         SensitiveClipboard.copy(context, current.uri.reveal())
-                        true
+                        toast.show("Ссылка скопирована", ToastTone.OK)
                     } catch (_: RuntimeException) {
-                        error = "Не удалось скопировать ссылку."
-                        false
+                        toast.show("Не удалось скопировать ссылку", ToastTone.ERROR)
                     }
                 }, modifier = Modifier.weight(1f), icon = Icons.Outlined.ContentCopy)
                 TonalPillButton("Поделиться", onClick = {
@@ -171,12 +166,10 @@ internal fun QrExportScreen(
                     launch(Intent.createChooser(send, "Поделиться профилем"))
                 }, modifier = Modifier.weight(1f), icon = Icons.Outlined.Share)
             }
-            if (copied) StatusPill("Ссылка скопирована.", Tone.OK)
             PrimaryPillButton("Открыть в VPN-клиенте", onClick = {
                 launch(Intent(Intent.ACTION_VIEW, Uri.parse(current.uri.reveal())))
             }, modifier = Modifier.fillMaxWidth(), icon = Icons.AutoMirrored.Outlined.OpenInNew)
             TextButton(onClick = { export = true }) { Text("Экспорт TXT/JSON") }
-            error?.let { ErrorBanner(it) }
         }
     }
     if (export) {
