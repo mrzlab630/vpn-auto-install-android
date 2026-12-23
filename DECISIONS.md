@@ -70,3 +70,8 @@
 - **Context:** Inline confirmations moved controls during use, and a shell overlay alone cannot appear above a modal sheet's window. The lock screen needs a recognizable unlock action without visible instructions.
 - **Decision:** Share one in-memory `AppToastState` between the shell, document launchers and form sheets. Each message replaces the previous one; only its own timeout can clear it after 2.4 seconds. The active sheet renders the pill instead of the shell. Clear it on lock and keep actionable errors inline.
 - **Consequences:** Feedback does not change content measurements, queue messages or expose copied values. The unboxed app icon and fingerprint button both invoke the existing unlock callback, but only the fingerprint button exposes the unlock description and `lock_unlock_button` tag. This supersedes the logo-only layout without changing authentication.
+
+## 2026-12-23 — Keep reflectively loaded JSch providers and verify the release mapping (android-release-audit)
+- **Context:** R8 full mode removed every `com.jcraft.jsch.bc`/`jce` class because JSch resolves ciphers, KEX, signatures and userauth providers by string; SSH would fail only in Release.
+- **Decision:** Keep `com.jcraft.jsch.**` class names and explicit no-arg constructors, suppress only optional integration warnings (GSS/JNA/Unix/logger), and gate Release on `tools/release/verify_r8_keep.sh` plus an empty `missing_rules.txt`.
+- **Consequences:** The Release APK retains 103 identity-mapped JSch crypto classes; a stripped provider fails the release check. Bundled consumer rules (OkHttp, kotlinx.serialization, Tink, Room, Biometric) remain authoritative, and minified SSH still requires a device smoke test.

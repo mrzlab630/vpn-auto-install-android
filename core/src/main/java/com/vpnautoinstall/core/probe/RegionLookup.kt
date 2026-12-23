@@ -1,7 +1,9 @@
 package com.vpnautoinstall.core.probe
 
+import com.vpnautoinstall.core.config.CoreConfig.Probe
 import com.vpnautoinstall.core.model.GeoRegion
 import com.vpnautoinstall.core.model.validIpv4
+import com.vpnautoinstall.core.util.runCatchingNonCancellation
 import java.net.InetAddress
 import java.net.Proxy
 import java.util.Locale
@@ -96,9 +98,9 @@ class IpGeoLookup internal constructor(
     constructor() : this("https://ipwho.is/".toHttpUrl(), "https://ipapi.co/".toHttpUrl())
 
     private val http = client.newBuilder()
-        .connectTimeout(2_500, TimeUnit.MILLISECONDS)
-        .readTimeout(2_500, TimeUnit.MILLISECONDS)
-        .callTimeout(2_500, TimeUnit.MILLISECONDS)
+        .connectTimeout(Probe.GEOIP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .readTimeout(Probe.GEOIP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .callTimeout(Probe.GEOIP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .proxy(Proxy.NO_PROXY)
         .cookieJar(CookieJar.NO_COOKIES)
         .authenticator(Authenticator.NONE)
@@ -109,11 +111,7 @@ class IpGeoLookup internal constructor(
         .build()
 
     fun lookup(host: String, directSockets: DirectSocketProvider, datacenter: String? = null): GeoRegion? {
-        val ip = try {
-            publicAddress(host, directSockets)?.hostAddress
-        } catch (_: Exception) {
-            null
-        }
+        val ip = attempt { publicAddress(host, directSockets)?.hostAddress }
         if (ip == null) return RegionCatalog.fallbackGeoRegion("", datacenter)
         val region = query(primary, ip, false) ?: query(fallback, ip, true)
         return region?.copy(datacenter = datacenter?.uppercase(Locale.ROOT).orEmpty())
@@ -155,17 +153,25 @@ class IpGeoLookup internal constructor(
             !(first == 203 && second == 0 && third == 113)
     }
 
-    private fun query(base: HttpUrl, ip: String, ipapi: Boolean): GeoRegion? {
-        if (Thread.currentThread().isInterrupted) return null
-        return try {
+    // DNS and provider errors are best-effort; cancellation must not start another request.
+    private inline fun <T> attempt(block: () -> T): T? {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        return runCatchingNonCancellation(block).getOrElse {
+            if (it is InterruptedException) throw it
+            null
+        }
+    }
+
+    private fun query(base: HttpUrl, ip: String, ipapi: Boolean): GeoRegion? =
+        attempt {
             val url = base.newBuilder().addPathSegment(ip)
             if (ipapi) url.addPathSegments("json/")
             val request = Request.Builder().url(url.build()).build()
             http.newCall(request).execute().use { response ->
                 val body = response.body ?: return null
-                if (!response.isSuccessful || body.contentLength() > MAX_BYTES) return null
+                if (!response.isSuccessful || body.contentLength() > Probe.GEOIP_MAX_BYTES) return null
                 val source = body.source()
-                if (source.request(MAX_BYTES + 1)) return null
+                if (source.request(Probe.GEOIP_MAX_BYTES + 1)) return null
                 val json = Json.parseToJsonElement(source.readUtf8()).jsonObject
                 if ((json["success"] as? JsonPrimitive)?.booleanOrNull == false ||
                     (json["error"] as? JsonPrimitive)?.booleanOrNull == true
@@ -179,17 +185,13 @@ class IpGeoLookup internal constructor(
                     json.field("city"), org.ifBlank { json.field("org") },
                 )
             }
-        } catch (_: Exception) {
-            null
         }
-    }
 
     private fun JsonObject.field(name: String): String =
         (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
             ?.takeIf { it.length <= 120 && it.none(Char::isISOControl) }.orEmpty()
 
     private companion object {
-        const val MAX_BYTES = 8_192L
         val DOMAIN = Regex("""(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}\.?""")
     }
 }

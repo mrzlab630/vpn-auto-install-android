@@ -40,7 +40,6 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         private set
     private var localRows: List<ServerRow>? = null
     private var cloudCache: List<CloudRef> = emptyList()
-    private var cloudLoaded = false
     private var discovery: Job? = null
     private var batch: Job? = null
 
@@ -62,7 +61,6 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         completed = 0
         localRows = null
         cloudCache = emptyList()
-        cloudLoaded = false
         servers = null
         results = emptyMap()
         failed = false
@@ -78,7 +76,6 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         if (container.lock.isLocked.value) return
         // This is the complete session snapshot, including accounts that now have zero VPS.
         cloudCache = cloudInventory(snapshot)
-        cloudLoaded = snapshot.isNotEmpty()
         localRows?.let { servers = ServerLibrary.merge(it, cloudCache) }
     }
 
@@ -88,7 +85,7 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         requestInstances: ((String, Boolean) -> Job?)? = null,
     ) {
         failed = false
-        if (sharedCloud.isNotEmpty()) syncCloudCache(sharedCloud)
+        if (requestInstances != null || sharedCloud.isNotEmpty()) syncCloudCache(sharedCloud)
         runCatchingNonCancellation {
             container.withVault { repository ->
                 val data = repository.load()
@@ -103,9 +100,14 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
 
             // The detail screen only needs local edits. Discovery belongs to the library,
             // and its requests outlive the composable that started them.
-            if (requestInstances == null || discovery?.isActive == true) return
-            val pending = accounts.filter { forceCloud || !cloudLoaded || it !in sharedCloud }
+            if (requestInstances == null) return
+            val pending = accounts.filter { forceCloud || it !in sharedCloud }
             if (pending.isEmpty()) return
+            if (discovery?.isActive == true) {
+                if (!forceCloud) return
+                // Replace only the waiter. VultrViewModel owns and coalesces in-flight requests.
+                discovery?.cancel()
+            }
             discovering = true
             discovery = viewModelScope.launch {
                 try {

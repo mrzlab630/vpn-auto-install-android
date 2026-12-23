@@ -68,9 +68,11 @@ internal fun ServersScreen(
     diagnostics: DiagnosticsViewModel = viewModel(),
 ) {
     val active by diagnostics.active.collectAsStateWithLifecycle()
-    var attempt by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(revision, active, vm.savedId, attempt) {
+    fun retry() {
+        scope.launch { diagnostics.reload(forceCloud = true, sharedCloud = cloudSnapshot, requestInstances = requestInstances) }
+    }
+    LaunchedEffect(revision, active, vm.savedId) {
         diagnostics.reload(forceCloud = false, sharedCloud = cloudSnapshot, requestInstances = requestInstances)
     }
 
@@ -85,7 +87,7 @@ internal fun ServersScreen(
                 IconButton(
                     modifier = Modifier.size(KitTokens.IconButtonSize),
                     enabled = !diagnostics.discovering,
-                    onClick = { scope.launch { diagnostics.reload(forceCloud = true, requestInstances = requestInstances) } },
+                    onClick = ::retry,
                 ) {
                     Icon(Icons.Outlined.Refresh, "Обновить список серверов", tint = MaterialTheme.colorScheme.primary)
                 }
@@ -93,7 +95,7 @@ internal fun ServersScreen(
             if (diagnostics.discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
             val servers = diagnostics.servers
             when {
-                diagnostics.failed -> ErrorBanner(stringResource(R.string.vault_error)) { attempt++ }
+                diagnostics.failed -> ErrorBanner(stringResource(R.string.vault_error), onRetry = ::retry)
                 servers == null -> CircularProgressIndicator()
                 servers.isEmpty() && diagnostics.discovering -> Detail("Загружаем VPS Vultr…")
                 servers.isEmpty() -> EmptyStateCard(

@@ -1,6 +1,9 @@
 package com.vpnautoinstall.app.ui.diagnostics
 
+import com.vpnautoinstall.app.probe.AndroidDirectSocketProvider
+import com.vpnautoinstall.app.probe.withoutNetwork
 import com.vpnautoinstall.core.model.*
+import com.vpnautoinstall.core.probe.VerdictEngine
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -10,6 +13,22 @@ class ServerLibraryTest {
         defaultPassword = SecretString("not-for-ui"), ipv6 = "2001:db8::1",
     )
     private val ref = CloudRef("a", instance)
+
+    @Test fun offlineDirectLegSkipsPortsButRetainsSshEvidenceAndLocalRegion() {
+        val sockets = AndroidDirectSocketProvider(null)
+        assertFalse(sockets.available)
+        assertTrue(sockets.resolveAll(instance.mainIp).isEmpty())
+        val ssh = ProbeParam("ssh", ProbeState.OK)
+        val service = ProbeParam("service", ProbeState.BAD, "inactive")
+        val probes = listOf("direct_ip", "vpn_tcp", "tls_sni", "vpn_udp").map {
+            ProbeParam(it, ProbeState.BAD, "dns")
+        }
+        val result = VerdictEngine.synthesize(listOf(ssh, service) + probes).withoutNetwork("ams")
+        assertEquals(Headline.DOWN, result.headline)
+        assertEquals(listOf(ssh, service), result.params.take(2))
+        assertEquals(List(4) { ProbeState.SKIP }, result.params.drop(2).map { it.state })
+        assertEquals("NL", result.region?.countryCode)
+    }
 
     @Test fun replacingAnAccountWithAnEmptyListRemovesOnlyItsCloudRows() {
         val snapshot = mapOf("a" to listOf(instance), "b" to listOf(instance.copy(region = "fra")))

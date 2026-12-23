@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vpnautoinstall.app.config.AppConfig.Ui
 import kotlinx.coroutines.delay
 
 internal enum class ToastTone { INFO, OK, ERROR }
@@ -35,7 +36,7 @@ internal class AppToastState {
         private set
 
     fun show(text: String, tone: ToastTone = ToastTone.INFO) {
-        current = ToastMessage(++nextId, text, tone)
+        current = ToastMessage(++nextId, text.trimEnd('.'), tone)
     }
 
     fun dismiss() {
@@ -56,7 +57,7 @@ internal fun AppToastOverlay(state: AppToastState, modifier: Modifier = Modifier
     if (!isSheetHost) {
         LaunchedEffect(message?.id) {
             if (message != null) {
-                delay(2_400L)
+                delay(Ui.TOAST_DURATION_MS)
                 state.dismiss(message.id)
             }
         }

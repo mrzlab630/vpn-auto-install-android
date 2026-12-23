@@ -2,12 +2,13 @@ package com.vpnautoinstall.app.config
 
 /** Android application policy and persistent identifiers. */
 object AppConfig {
-    /** app/ui: dimensions in density-independent pixels. */
+    /** app/ui: layout dimensions and transient feedback. */
     object Ui {
         const val NAV_RAIL_BREAKPOINT_DP: Int = 840
         const val CONTENT_MAX_WIDTH_DP: Int = 720
         const val SCREEN_PADDING_DP: Int = 20
         const val SECTION_GAP_DP: Int = 24
+        const val TOAST_DURATION_MS: Long = 2_400L
     }
 
     /** app/ui/util/SensitiveClipboard: clear only the copy made by this app. */
@@ -32,8 +33,9 @@ object AppConfig {
         const val SSH_RETRY_DELAY_MS: Long = 5_000L
     }
 
-    /** app/PreferencesRepository: non-secret DataStore policy only. */
+    /** app/lock and PreferencesRepository: prompt grace and non-secret DataStore policy. */
     object Lock {
+        const val IDENTITY_GRACE_MS: Long = 60_000L
         const val DEFAULT_AUTO_LOCK_SECONDS: Int = 0
         const val DATASTORE_NAME: String = "vault_policy"
         const val SECURE_SCREEN_KEY: String = "secure_screen"
