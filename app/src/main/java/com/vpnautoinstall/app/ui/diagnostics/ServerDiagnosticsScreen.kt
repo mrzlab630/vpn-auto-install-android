@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vpnautoinstall.app.config.AppConfig.Ui
 import com.vpnautoinstall.app.ui.theme.Aurora
 import com.vpnautoinstall.app.ui.util.SensitiveClipboard
 import com.vpnautoinstall.app.ui.vultr.Detail
@@ -47,7 +48,8 @@ internal fun ServerDiagnosticsScreen(
     val server = vm.servers?.firstOrNull { it.id == serverId }
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.widthIn(max = 720.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        Modifier.widthIn(max = Ui.CONTENT_MAX_WIDTH_DP.dp).fillMaxSize()
+            .verticalScroll(rememberScrollState()).padding(Ui.SCREEN_PADDING_DP.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

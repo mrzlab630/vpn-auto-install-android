@@ -1,6 +1,7 @@
 package com.vpnautoinstall.core.probe
 
 import android.os.Build
+import com.vpnautoinstall.core.config.CoreConfig.Probe
 import com.vpnautoinstall.core.model.ProbeParam
 import com.vpnautoinstall.core.model.ProbeState
 import com.vpnautoinstall.core.model.VpnProtocol
@@ -14,6 +15,7 @@ import java.net.PortUnreachableException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
@@ -58,7 +60,7 @@ class DirectProber(private val sockets: DirectSocketProvider) {
         throw checkNotNull(failure)
     }
 
-    fun probeTcp(host: String, port: Int, key: String = "direct_ip", timeoutMs: Int = 4_000): ProbeParam {
+    fun probeTcp(host: String, port: Int, key: String = "direct_ip", timeoutMs: Int = Probe.TCP_TIMEOUT_MS): ProbeParam {
         val budget = Budget(timeoutMs)
         return try {
             connected(host, port, budget) {
@@ -76,7 +78,7 @@ class DirectProber(private val sockets: DirectSocketProvider) {
         }
     }
 
-    fun probeTls(host: String, settings: VpnSettings, timeoutMs: Int = 5_000): ProbeParam {
+    fun probeTls(host: String, settings: VpnSettings, timeoutMs: Int = Probe.TLS_BUDGET_MS): ProbeParam {
         val unsupported = ProbeParam("tls_sni", ProbeState.SKIP, "unsupported",
             "TLS 1.3 и ALPN требуют Android 10+ (best effort)")
         if (Build.VERSION.SDK_INT < 29) return unsupported
@@ -95,7 +97,7 @@ class DirectProber(private val sockets: DirectSocketProvider) {
                     tls.sslParameters = tls.sslParameters.apply {
                         endpointIdentificationAlgorithm = "HTTPS"
                         serverNames = listOf(SNIHostName(sni))
-                        applicationProtocols = arrayOf("h2", "http/1.1")
+                        applicationProtocols = Probe.ALPN_PROTOCOLS.toTypedArray()
                     }
                     tls.soTimeout = budget.remaining()
                     handshaking = true
@@ -126,7 +128,7 @@ class DirectProber(private val sockets: DirectSocketProvider) {
         }
     }
 
-    fun probeQuic(host: String, settings: VpnSettings, timeoutMs: Int = 3_000): ProbeParam {
+    fun probeQuic(host: String, settings: VpnSettings, timeoutMs: Int = Probe.QUIC_REPLY_TIMEOUT_MS): ProbeParam {
         if (settings.protocol == VpnProtocol.HYSTERIA2.id && settings.obfuscate) {
             return ProbeParam("vpn_udp", ProbeState.SKIP, "salamander", "Включён Salamander")
         }
@@ -175,9 +177,9 @@ class DirectProber(private val sockets: DirectSocketProvider) {
 
     private fun versionNegotiationRequest(): ByteArray {
         // RFC 9000 reserved version; two independent 8-byte connection IDs, then zero padding.
-        val packet = ByteArray(1200)
+        val packet = ByteArray(Probe.QUIC_DATAGRAM_BYTES)
         packet[0] = 0xc0.toByte()
-        packet.fill(0x0a, 1, 5)
+        ByteBuffer.wrap(packet).putInt(1, Probe.QUIC_RESERVED_VERSION)
         packet[5] = 8
         packet[14] = 8
         val ids = ByteArray(16).also { SecureRandom().nextBytes(it) }

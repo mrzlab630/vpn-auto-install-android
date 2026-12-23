@@ -1,5 +1,6 @@
 package com.vpnautoinstall.core.model
 
+import com.vpnautoinstall.core.config.CoreConfig.Profile as ProfileConfig
 import kotlinx.serialization.Serializable
 
 enum class VpnProtocol(val id: String, val installer: String) {
@@ -28,7 +29,7 @@ data class VpnSettings(
     val mtu: Int? = null,
     val clientName: String = "",
     val prefix: String = "client",
-    val profileCount: Int = 1,
+    val profileCount: Int = ProfileConfig.MIN_PROFILES,
     val reinstall: Boolean = false,
     val tlsMode: TlsMode = TlsMode.SELF_SIGNED,
     val acmeEmail: String = "",
@@ -48,7 +49,7 @@ data class VpnSettings(
     val xhttpMode: String = "auto",
     val xhttpXmux: Boolean = false,
 ) {
-    val listenPort: Int get() = port ?: 443
+    val listenPort: Int get() = port ?: ProfileConfig.DEFAULT_LISTEN_PORT
     val realitySni: String get() = sni.ifEmpty { realityDest }
 }
 

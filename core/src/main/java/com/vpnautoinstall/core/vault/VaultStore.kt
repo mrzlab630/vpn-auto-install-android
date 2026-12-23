@@ -1,6 +1,7 @@
 package com.vpnautoinstall.core.vault
 
 import com.google.crypto.tink.subtle.AesGcmJce
+import com.vpnautoinstall.core.config.CoreConfig.Vault
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -11,23 +12,21 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.GeneralSecurityException
 
-internal const val KNOWN_HOSTS = "known_hosts.vault"
-
 /** File format: VLT1 || Tink AES-GCM ciphertext (nonce || encrypted bytes || tag). */
 class VaultStore(private val directory: File, dek: ByteArray) {
     init {
-        require(dek.size == 32) { "Vault requires a 256-bit data key" }
+        require(dek.size == Vault.DEK_BYTES) { "Vault requires a 256-bit data key" }
     }
 
     private val aead = AesGcmJce(dek)
 
     private fun file(name: String): File {
-        if (name == KNOWN_HOSTS) return File(directory, KNOWN_HOSTS)
+        if (name == Vault.KNOWN_HOSTS_STORE) return File(directory, Vault.KNOWN_HOSTS_STORE)
         require(STORE_NAME.matches(name)) { "Invalid vault store name" }
         return File(directory, "$name.vlt")
     }
 
-    private fun aad(name: String) = "vpnvault:v1:$name".toByteArray()
+    private fun aad(name: String) = (Vault.STORE_AAD_PREFIX + name).toByteArray()
 
     fun write(storeName: String, plaintext: ByteArray) {
         val target = file(storeName)
@@ -37,15 +36,15 @@ class VaultStore(private val directory: File, dek: ByteArray) {
     /** Only an absent file denotes an empty store. Never treat an invalid file as empty. */
     fun read(storeName: String): ByteArray? {
         val encoded = readIfPresent(file(storeName)) ?: return null
-        if (encoded.size < MAGIC.size + 12 + 16 ||
+        if (encoded.size < MAGIC.size + Vault.IV_BYTES + Vault.GCM_TAG_BYTES ||
             !encoded.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)
         ) throw GeneralSecurityException("Invalid vault format")
         return aead.decrypt(encoded.copyOfRange(MAGIC.size, encoded.size), aad(storeName))
     }
 
     private companion object {
-        val MAGIC = "VLT1".toByteArray()
-        val STORE_NAME = Regex("[A-Za-z0-9_-]{1,64}")
+        val MAGIC = Vault.FILE_MAGIC.toByteArray()
+        val STORE_NAME = Regex(Vault.STORE_NAME_REGEX)
     }
 }
 

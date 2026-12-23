@@ -11,6 +11,7 @@ import com.vpnautoinstall.app.VpnAutoInstallApp
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
 import com.vpnautoinstall.app.provisioning.ProvisioningService
+import com.vpnautoinstall.app.ui.util.HostFilter
 import com.vpnautoinstall.core.cloud.AccountInfo
 import com.vpnautoinstall.core.cloud.CloudError
 import com.vpnautoinstall.core.cloud.VultrClient
@@ -35,8 +36,12 @@ import com.vpnautoinstall.core.ssh.SshSessionFactory
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 
@@ -50,12 +55,6 @@ internal enum class InstanceFilter(val title: String) {
 
 internal enum class InstanceSort(val title: String) {
     NAME("По имени"), COST("По цене"), REGION("По региону")
-}
-
-internal val VpnProtocol.title get() = when (this) {
-    VpnProtocol.HYSTERIA2 -> "Hysteria 2"
-    VpnProtocol.VLESS_REALITY -> "VLESS · REALITY"
-    VpnProtocol.NAIVEPROXY -> "NaiveProxy"
 }
 
 internal data class VpnDraft(
@@ -144,16 +143,57 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     var currentJobId by mutableStateOf("")
         private set
 
+    private var operation: Job? = null
+
+    init {
+        viewModelScope.launch {
+            container.lock.isLocked.collect { locked ->
+                if (locked) clearSession()
+            }
+        }
+    }
+
+    private fun clearSession() {
+        operation?.cancel()
+        operation = null
+        busy = false
+        checking = false
+        error = null
+        route = VultrRoute.HUB
+        accounts = emptyMap()
+        accountId = ""
+        info = null
+        instances = emptyList()
+        library = emptyMap()
+        search = ""
+        selected = null
+        detection = null
+        diagnostics = null
+        hostChallenge = null
+        wizard = WizardDraft()
+        regions = emptyList()
+        plans = emptyList()
+        available = emptyList()
+        images = emptyList()
+        currentJobId = ""
+    }
+
+    override fun onCleared() {
+        clearSession()
+        super.onCleared()
+    }
+
     private fun perform(action: suspend () -> Unit) {
-        if (busy) return
+        if (busy || container.lock.isLocked.value) return
         busy = true
         error = null
-        viewModelScope.launch {
+        operation = viewModelScope.launch {
             try {
                 action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                ensureActive()
                 error = when (failure) {
                     is CloudError -> failure.message
                     is HostKeyVerificationException -> "Ключ SSH изменился. Соединение отклонено."
@@ -161,7 +201,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
                     else -> "Не удалось выполнить операцию. Проверьте доступ к хранилищу и сети."
                 }
             } finally {
-                busy = false
+                if (isActive) busy = false
             }
         }
     }
@@ -227,11 +267,12 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
 
     fun filtered() = instances.filter { server ->
         (filter == InstanceFilter.ALL || category(server) == filter) &&
-            listOf(server.displayName, server.label, server.region, server.mainIp, server.ipv6, server.id, server.plan)
-                .any { it.contains(search.trim(), ignoreCase = true) }
+            HostFilter.matches(
+                search, server.displayName, server.label, server.region, server.mainIp, server.ipv6, server.id, server.plan,
+            )
     }.let { matching ->
         when (sort) {
-            InstanceSort.NAME -> matching.sortedBy { it.displayName.lowercase() }
+            InstanceSort.NAME -> HostFilter.byName(matching) { it.displayName }
             InstanceSort.COST -> matching.sortedBy { price(it) ?: Double.MAX_VALUE }
             InstanceSort.REGION -> matching.sortedBy { it.region }
         }
@@ -267,7 +308,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
             val result = container.diagnostics.checkInstance(accountId, server)
             if (selected?.id == server.id) diagnostics = result
         } finally {
-            checking = false
+            if (currentCoroutineContext().isActive) checking = false
         }
     }
 
@@ -303,12 +344,10 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         val server = checkNotNull(selected)
         check(server.hostname.isNotBlank() && confirmation == server.hostname)
         val api = client()
-        runInterruptible(Dispatchers.IO) {
-            if (api.getInstance(server.id).hostname != confirmation) {
-                throw CloudError("Имя сервера изменилось. Обновите список Vultr.")
-            }
-            api.deleteInstance(server.id)
-        }
+        val hostname = runInterruptible(Dispatchers.IO) { api.getInstance(server.id).hostname }
+        if (hostname != confirmation) throw CloudError("Имя сервера изменилось. Обновите список Vultr.")
+        container.lock.requireAccess()
+        runInterruptible(Dispatchers.IO) { api.deleteInstance(server.id) }
         instances = instances.filterNot { it.id == server.id }
         back()
     }

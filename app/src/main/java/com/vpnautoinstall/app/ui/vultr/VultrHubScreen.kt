@@ -31,11 +31,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vpnautoinstall.app.config.AppConfig.Ui
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
 import com.vpnautoinstall.app.ui.theme.Aurora
 import com.vpnautoinstall.core.model.SecretString
 import com.vpnautoinstall.core.model.VultrInstance
+import com.vpnautoinstall.core.util.protocolLabel
 import java.util.Locale
 import kotlin.math.abs
 
@@ -49,7 +51,8 @@ internal fun VultrSection(onLock: () -> Unit, onQr: (String) -> Unit, vm: VultrV
     BackHandler(enabled = !home) { vm.back() }
     LaunchedEffect(vm) { if (home) vm.refresh() }
     Column(
-        Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 20.dp),
+        Modifier.widthIn(max = Ui.CONTENT_MAX_WIDTH_DP.dp).fillMaxSize()
+            .padding(horizontal = Ui.SCREEN_PADDING_DP.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -168,7 +171,7 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>) 
                 if (vm.accounts.size > 1) item { AccountPicker(vm) }
                 items(showJobs, key = { "job:${it.jobId}" }) { job ->
                     Panel(Modifier.clickable { vm.progress(job.jobId) }) {
-                        Text(job.hostname, style = MaterialTheme.typography.titleMedium)
+                        Text("${job.hostname} · ${protocolLabel(job.protocol)}", style = MaterialTheme.typography.titleMedium)
                         Text(job.progress(), color = if (job.state == ProvisionJobState.FAILED) colors.error else colors.primary)
                     }
                 }

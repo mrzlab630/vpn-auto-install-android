@@ -8,12 +8,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vpnautoinstall.app.VpnAutoInstallApp
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
-import com.vpnautoinstall.app.ui.vultr.title
 import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.VpnProtocol
 import com.vpnautoinstall.core.profile.DesktopInterop
+import com.vpnautoinstall.core.util.displayLabel
+import com.vpnautoinstall.core.util.runCatchingNonCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal data class ServerRow(
@@ -24,7 +27,7 @@ internal data class ServerRow(
     val vultr: Boolean,
     val profiles: List<String>,
 ) {
-    val label get() = protocol?.title ?: "SSH"
+    val label get() = protocol?.displayLabel ?: "SSH"
 }
 
 internal class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
@@ -47,40 +50,52 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
     init {
         viewModelScope.launch {
             container.lock.isLocked.collect { locked ->
-                if (locked) {
-                    batch?.cancel()
-                    servers = null
-                    results = emptyMap()
-                    error = null
-                }
+                if (locked) clearSession()
             }
         }
     }
 
+    private fun clearSession() {
+        batch?.cancel()
+        batch = null
+        checking = emptySet()
+        completed = 0
+        servers = null
+        results = emptyMap()
+        failed = false
+        error = null
+    }
+
+    override fun onCleared() {
+        clearSession()
+        super.onCleared()
+    }
+
     suspend fun reload() {
         failed = false
-        try {
-            val rows = container.withVault { repository ->
+        runCatchingNonCancellation {
+            container.withVault { repository ->
                 repository.load().servers.map { record ->
                     ServerRow(
-                        record.id, record.name, record.host,
+                        record.id, record.name, record.displayHost,
                         VpnProtocol.entries.firstOrNull { it.id == record.protocolLabel },
                         record.cloud?.provider == "vultr", record.result?.profiles.orEmpty().map { it.name },
                     )
                 }
             }
-            servers = rows
-            val ids = rows.mapTo(mutableSetOf()) { it.id }
-            results = results.filterKeys { it in ids }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            failed = true
+        }.onSuccess { rows ->
+            if (!container.lock.isLocked.value) {
+                servers = rows
+                val ids = rows.mapTo(mutableSetOf()) { it.id }
+                results = results.filterKeys { it in ids }
+            }
+        }.onFailure {
+            if (!container.lock.isLocked.value) failed = true
         }
     }
 
     fun check(ids: Set<String>) {
-        if (checking.isNotEmpty() || ids.isEmpty()) return
+        if (container.lock.isLocked.value || checking.isNotEmpty() || ids.isEmpty()) return
         checking = ids
         completed = 0
         error = null
@@ -88,15 +103,18 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         batch = viewModelScope.launch {
             try {
                 container.diagnostics.checkServers(ids) { progress ->
-                    completed = progress.completed
-                    results = results + progress.results
+                    if (isActive && !container.lock.isLocked.value) {
+                        completed = progress.completed
+                        results = results + progress.results
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                ensureActive()
                 error = "Не удалось запустить проверку. Обновите список серверов."
             } finally {
-                checking = emptySet()
+                if (isActive) checking = emptySet()
             }
         }
     }

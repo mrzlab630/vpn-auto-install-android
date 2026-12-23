@@ -13,6 +13,8 @@ import androidx.core.content.ContextCompat
 import com.vpnautoinstall.app.MainActivity
 import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.VpnAutoInstallApp
+import com.vpnautoinstall.app.config.AppConfig.Provisioning
+import com.vpnautoinstall.app.lock.VaultLockedException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -36,14 +38,14 @@ class ProvisioningService : Service() {
         super.onCreate()
         val manager = checkNotNull(getSystemService(NotificationManager::class.java))
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Установка VPN", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(Provisioning.CHANNEL_ID, "Установка VPN", NotificationManager.IMPORTANCE_LOW),
         )
         scope.launch {
             combine(container.jobs.observeAll(), container.provisioning.active) { jobs, running ->
                 jobs.firstOrNull { it.jobId in running }
             }.collect { job ->
-                if (job != null && active.containsKey(job.jobId)) {
-                    startForeground(NOTIFICATION, notification(job.progress(), job.step()))
+                if (job != null && active[job.jobId]?.isActive == true) {
+                    startForeground(Provisioning.NOTIFICATION_ID, notification(job.progress(), job.step()))
                 }
             }
         }
@@ -51,26 +53,28 @@ class ProvisioningService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStart = startId
-        val id = intent?.getStringExtra(JOB_ID)
+        val id = intent?.getStringExtra(Provisioning.EXTRA_JOB_ID)
         if (intent == null || id.isNullOrBlank()) {
             if (active.isEmpty()) stopSelf(startId)
             return START_NOT_STICKY
         }
         if (active.containsKey(id)) return START_NOT_STICKY
-        startForeground(NOTIFICATION, notification("[1/6] Проверка заказа", 1))
+        startForeground(
+            Provisioning.NOTIFICATION_ID, notification("[1/${Provisioning.PROGRESS_MAX}] Проверка заказа", 1),
+        )
         val task = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val coordinator = container.provisioning
-                val pin = intent.getStringExtra(FINGERPRINT)
+                val pin = intent.getStringExtra(Provisioning.EXTRA_FINGERPRINT)
                 when {
-                    intent.hasExtra(AUTO_DNS) ->
-                        coordinator.confirmDnsAndContinue(id, intent.getBooleanExtra(AUTO_DNS, false))
+                    intent.hasExtra(Provisioning.EXTRA_AUTO_DNS) ->
+                        coordinator.confirmDnsAndContinue(id, intent.getBooleanExtra(Provisioning.EXTRA_AUTO_DNS, false))
                     pin != null -> coordinator.approveSshAndContinue(id, pin)
                     else -> coordinator.startOrResume(id)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: IllegalStateException) {
+            } catch (_: VaultLockedException) {
                 // Locked before the lease was minted. Resume explicitly from the unlocked UI.
             } finally {
                 active.remove(id)
@@ -85,7 +89,8 @@ class ProvisioningService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        scope.cancel()
+        // The service may receive a new start before onDestroy. Keep its parent scope alive.
+        active.values.toList().forEach { it.cancel() }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -100,12 +105,12 @@ class ProvisioningService : Service() {
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, CHANNEL)
+        return NotificationCompat.Builder(this, Provisioning.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield_monochrome)
             .setContentTitle("VPN AutoInstall · Vultr")
             .setContentText(stage)
             .setContentIntent(open)
-            .setProgress(6, step, false)
+            .setProgress(Provisioning.PROGRESS_MAX, step, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
@@ -114,16 +119,10 @@ class ProvisioningService : Service() {
     }
 
     companion object {
-        private const val CHANNEL = "provisioning_channel"
-        private const val NOTIFICATION = 301
-        private const val JOB_ID = "jobId"
-        private const val AUTO_DNS = "autoDns"
-        private const val FINGERPRINT = "fingerprint"
-
         fun start(context: Context, jobId: String, autoDns: Boolean? = null, fingerprint: String? = null) {
-            val intent = Intent(context, ProvisioningService::class.java).putExtra(JOB_ID, jobId)
-            if (autoDns != null) intent.putExtra(AUTO_DNS, autoDns)
-            if (fingerprint != null) intent.putExtra(FINGERPRINT, fingerprint)
+            val intent = Intent(context, ProvisioningService::class.java).putExtra(Provisioning.EXTRA_JOB_ID, jobId)
+            if (autoDns != null) intent.putExtra(Provisioning.EXTRA_AUTO_DNS, autoDns)
+            if (fingerprint != null) intent.putExtra(Provisioning.EXTRA_FINGERPRINT, fingerprint)
             ContextCompat.startForegroundService(context, intent)
         }
     }

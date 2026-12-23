@@ -1,5 +1,7 @@
 package com.vpnautoinstall.app.provisioning
 
+import com.vpnautoinstall.app.config.AppConfig.Provisioning
+
 enum class ProvisionJobState(val step: Int, val title: String) {
     CREATED(1, "Заказ сохранён"),
     PURCHASING(1, "Создание VPS"),
@@ -8,7 +10,7 @@ enum class ProvisionJobState(val step: Int, val title: String) {
     DNS_WAIT(3, "Настройка DNS"),
     SSH_WAIT(4, "Подключение SSH"),
     DEPLOYING(5, "Установка VPN"),
-    DONE(6, "VPN установлен"),
-    FAILED(6, "Ошибка установки"),
-    CANCELLED(6, "Отменено"),
+    DONE(Provisioning.PROGRESS_MAX, "VPN установлен"),
+    FAILED(Provisioning.PROGRESS_MAX, "Ошибка установки"),
+    CANCELLED(Provisioning.PROGRESS_MAX, "Отменено"),
 }

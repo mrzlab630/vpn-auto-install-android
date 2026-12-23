@@ -20,11 +20,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vpnautoinstall.app.config.AppConfig.Ui
 import com.vpnautoinstall.app.ui.theme.Aurora
 import com.vpnautoinstall.app.ui.vultr.Detail
 import com.vpnautoinstall.app.ui.vultr.Panel
 import com.vpnautoinstall.app.ui.vultr.Pill
 import com.vpnautoinstall.core.model.*
+import com.vpnautoinstall.core.util.HostPort
+import com.vpnautoinstall.core.util.displayLabel
 
 @Composable
 internal fun DirectDeployWizardScreen(
@@ -37,7 +40,8 @@ internal fun DirectDeployWizardScreen(
     BackHandler { vm.back(onExit) }
     LaunchedEffect(step) { if (step == DirectStep.SSH) vm.loadKeys() }
     Column(
-        Modifier.widthIn(max = 720.dp).fillMaxSize().imePadding().padding(horizontal = 20.dp),
+        Modifier.widthIn(max = Ui.CONTENT_MAX_WIDTH_DP.dp).fillMaxSize().imePadding()
+            .padding(horizontal = Ui.SCREEN_PADDING_DP.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -86,7 +90,7 @@ internal fun DirectDeployWizardScreen(
             title = { Text("Подтверждение SSH") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Сверьте отпечаток ключа ${challenge.host}:${challenge.port} с консолью провайдера.")
+                    Text("Сверьте отпечаток ключа ${HostPort.format(challenge.host, challenge.port)} с консолью провайдера.")
                     Detail(challenge.algorithm)
                     Text(challenge.actualFingerprint, fontFamily = FontFamily.Monospace)
                 }
@@ -140,13 +144,7 @@ private fun ProtocolForm(settings: VpnSettings, change: (VpnSettings) -> Unit) {
     Panel {
         Pill("SSH проверен", Aurora.Success)
         Text("Протокол", style = MaterialTheme.typography.titleMedium)
-        Choices(VpnProtocol.entries, kind, {
-            when (it) {
-                VpnProtocol.HYSTERIA2 -> "Hysteria 2"
-                VpnProtocol.VLESS_REALITY -> "VLESS REALITY"
-                VpnProtocol.NAIVEPROXY -> "NaiveProxy"
-            }
-        }) { protocol ->
+        Choices(VpnProtocol.entries, kind, { it.displayLabel }) { protocol ->
             if (kind != protocol) change(VpnSettings(
                 protocol = protocol.id, port = settings.port, prefix = settings.prefix,
                 profileCount = settings.profileCount,

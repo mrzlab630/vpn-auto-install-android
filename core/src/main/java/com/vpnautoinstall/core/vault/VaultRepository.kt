@@ -1,5 +1,6 @@
 package com.vpnautoinstall.core.vault
 
+import com.vpnautoinstall.core.config.CoreConfig.Vault
 import com.vpnautoinstall.core.deploy.InstallBundle
 import com.vpnautoinstall.core.model.ProxyConfig
 import com.vpnautoinstall.core.model.SecretString
@@ -35,12 +36,12 @@ data class VaultData(
 
 /** One encrypted snapshot per commit, including all credentials. Call on an IO dispatcher. */
 class VaultRepository(private val store: VaultStore) {
-    fun load(): VaultData = read(STORE) ?: VaultData()
-    fun save(data: VaultData) = write(STORE, data)
+    fun load(): VaultData = read(Vault.SERVERS_STORE) ?: VaultData()
+    fun save(data: VaultData) = write(Vault.SERVERS_STORE, data)
 
     // Keep host pins independent of snapshot replacements, including server removal.
-    internal fun loadKnownHosts(): Map<String, String> = read<Map<String, String>>(KNOWN_HOSTS) ?: emptyMap()
-    internal fun saveKnownHosts(data: Map<String, String>) = write(KNOWN_HOSTS, data)
+    internal fun loadKnownHosts(): Map<String, String> = read<Map<String, String>>(Vault.KNOWN_HOSTS_STORE) ?: emptyMap()
+    internal fun saveKnownHosts(data: Map<String, String>) = write(Vault.KNOWN_HOSTS_STORE, data)
 
     private inline fun <reified T : Any> read(name: String): T? {
         val bytes = store.read(name) ?: return null
@@ -64,7 +65,6 @@ class VaultRepository(private val store: VaultStore) {
     }
 
     private companion object {
-        const val STORE = "vault"
         val json = Json { encodeDefaults = true }
     }
 }

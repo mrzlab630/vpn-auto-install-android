@@ -3,6 +3,7 @@ package com.vpnautoinstall.app.provisioning
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.vpnautoinstall.app.config.AppConfig.Provisioning
 import com.vpnautoinstall.core.cloud.VultrOrder
 import com.vpnautoinstall.core.model.TlsMode
 import com.vpnautoinstall.core.model.VpnProtocol
@@ -49,5 +50,5 @@ data class ProvisionJobEntity(
     )
 
     fun step() = (resumeState ?: state).step
-    fun progress() = "[${step()}/6] ${state.title}"
+    fun progress() = "[${step()}/${Provisioning.PROGRESS_MAX}] ${state.title}"
 }

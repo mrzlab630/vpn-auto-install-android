@@ -116,6 +116,17 @@ class RemoteOutputTest {
         assertEquals("x\ny", receiver.redact("\u0000x\n\u001fy\u0080"))
     }
 
+    @Test fun progressMasksCredentialsAndKeyBlocksEvenWithoutAProtocolOrBundle() {
+        val log = mutableListOf<String>()
+        val receiver = RemoteOutput(secrets = listOf("two\nlines", "e1"), onLog = log::add)
+        listOf(
+            "two", "lines", "password=not-for-logs", "\"privateKey\": \"untrusted-key\"",
+            "e1938e58-8F72-4b6a-9c72-a6830a8fb13d", "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "secret-base64", "-----END OPENSSH PRIVATE KEY-----", "done",
+        ).forEach(receiver::onLine)
+        assertEquals(List(8) { "••••••" } + "done", log)
+    }
+
     @Test fun automaticMaskingIncludesSshProxyAndBothNaiveEncodings() {
         val settings = VpnSettings("naiveproxy", domain = "example.org", acmeEmail = "me@example.org")
         val bundle = ConfigBuilder.build(settings) as NaiveBundle

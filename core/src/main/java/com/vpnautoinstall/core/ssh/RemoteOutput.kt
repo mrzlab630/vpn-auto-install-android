@@ -1,5 +1,6 @@
 package com.vpnautoinstall.core.ssh
 
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.deploy.HysteriaBundle
 import com.vpnautoinstall.core.deploy.InstallBundle
 import com.vpnautoinstall.core.deploy.NaiveBundle
@@ -24,20 +25,22 @@ class RemoteOutput(
     private val onLog: (String) -> Unit = {},
 ) {
     private val sensitive = secrets.asSequence()
-        .flatMap { sequenceOf(it, CONTROL.replace(it, "")) }
+        .flatMap { it.lineSequence() }
+        .map { CONTROL.replace(it, "") }
         .filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }.toList()
     private val payload = StringBuilder()
     private var started = false
     private var finished = false
+    private var insidePrivateKey = false
 
     fun onLine(line: String) {
         val text = line.trimEnd('\r', '\n')
         when {
-            text == BEGIN -> {
+            text == Ssh.RESULT_BEGIN_MARKER -> {
                 if (started) invalid()
                 started = true
             }
-            text == END -> {
+            text == Ssh.RESULT_END_MARKER -> {
                 if (!started || finished) invalid()
                 finished = true
             }
@@ -45,21 +48,24 @@ class RemoteOutput(
                 if (payload.length + text.length > 65536) invalid()
                 payload.appendLine(text)
             }
-            else -> onLog(redact(text))
+            else -> {
+                val clean = CONTROL.replace(text, "")
+                if (PRIVATE_KEY_BEGIN.containsMatchIn(clean)) insidePrivateKey = true
+                onLog(if (insidePrivateKey) MASK else mask(clean))
+                if (PRIVATE_KEY_END.containsMatchIn(clean)) insidePrivateKey = false
+            }
         }
     }
 
-    private fun mask(value: String): String {
-        var safe = if (protocol == VpnProtocol.VLESS_REALITY) XRAY_SECRET.replace(value, MASK) else value
+    fun redact(value: String): String = mask(CONTROL.replace(value, ""))
+
+    private fun mask(clean: String): String {
+        // Match structured values first: even a one-character proxy username can split a UUID.
+        var safe = CREDENTIAL_FIELD.replace(clean, MASK)
+        if (protocol == VpnProtocol.VLESS_REALITY) safe = XRAY_KEY.replace(safe, MASK)
+        safe = UUID.replace(safe, MASK)
         for (secret in sensitive) safe = safe.replace(secret, MASK)
         return safe
-    }
-
-    fun redact(value: String): String {
-        val masked = mask(value)
-        // A short secret may already have masked the prefix of a longer, split one.
-        // Restart longest-first matching from the normalized original in that case.
-        return if (CONTROL.containsMatchIn(masked)) mask(CONTROL.replace(value, "")) else masked
     }
 
     fun toRemoteResult(exitCode: Int, requireRemoved: Boolean = false): RemoteResult {
@@ -140,12 +146,14 @@ class RemoteOutput(
     private fun invalid(): Nothing = throw InstallError("remote", "Неверный или неполный ответ сервера.")
 
     companion object {
-        private const val BEGIN = "___HY2_RESULT_BEGIN___"
-        private const val END = "___HY2_RESULT_END___"
         private const val MASK = "••••••"
         private val CONTROL = Regex("""[\x00-\x09\x0b-\x1f\x7f-\x9f]""")
-        private val XRAY_SECRET = Regex(
-            """[a-zA-Z0-9_-]{43,}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}""",
+        private val UUID = Regex("""[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}""")
+        private val XRAY_KEY = Regex("""[a-zA-Z0-9_-]{43,}""")
+        private val PRIVATE_KEY_BEGIN = Regex("""-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----""")
+        private val PRIVATE_KEY_END = Regex("""-----END (?:[A-Z0-9]+ )?PRIVATE KEY-----""")
+        private val CREDENTIAL_FIELD = Regex(
+            """(?i)["']?\b(?:password|passwd|passphrase|private[_-]?key)\b["']?\s*[:=].*""",
         )
 
         fun forDeployment(
@@ -157,7 +165,7 @@ class RemoteOutput(
             val secrets = buildList {
                 endpoint.sshPassword?.let { add(it.reveal()) }
                 endpoint.sshPassphrase?.let { add(it.reveal()) }
-                endpoint.sshPrivateKey?.let { addAll(it.reveal().lines()) }
+                endpoint.sshPrivateKey?.let { add(it.reveal()) }
                 endpoint.proxy?.let {
                     val user = it.username.orEmpty()
                     val password = it.password?.reveal().orEmpty()

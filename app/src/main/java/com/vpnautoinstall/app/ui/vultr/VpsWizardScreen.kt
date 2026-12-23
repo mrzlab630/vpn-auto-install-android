@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.ui.theme.Aurora
 import com.vpnautoinstall.core.model.VpnProtocol
+import com.vpnautoinstall.core.util.displayLabel
 
 @Composable
 internal fun VpsWizardScreen(vm: VultrViewModel) {
@@ -82,7 +83,7 @@ internal fun VpsWizardScreen(vm: VultrViewModel) {
                 color = Aurora.Warning)
             Text("${vm.accounts[vm.accountId]}  ·  ${draft.hostname}")
             Detail("${region.city}  ·  ${plan.id}  ·  ${image.name}")
-            Detail("${draft.vpn.kind.title}  ·  IPv6: " + if (draft.ipv6) "вкл" else "выкл")
+            Detail("${draft.vpn.kind.displayLabel}  ·  IPv6: " + if (draft.ipv6) "вкл" else "выкл")
             Pill("Backups: выкл · DDoS: выкл")
             Text("Vultr начнёт начислять плату с момента создания. Отмена установки VPN не удалит VPS.")
             Button(onClick = { confirm = false; vm.purchase() }, enabled = !vm.busy,
@@ -138,7 +139,7 @@ internal fun VpnFields(draft: VpnDraft, change: (VpnDraft) -> Unit) {
                     VpnProtocol.VLESS_REALITY -> VpnDraft(kind, "www.microsoft.com")
                     VpnProtocol.NAIVEPROXY -> VpnDraft(kind, "", true)
                 })
-            }, label = { Text(kind.title) })
+            }, label = { Text(kind.displayLabel) })
         }
     }
     if (draft.kind == VpnProtocol.HYSTERIA2) {

@@ -3,6 +3,7 @@ package com.vpnautoinstall.app
 import android.content.Context
 import android.os.SystemClock
 import androidx.room.Room
+import com.vpnautoinstall.app.config.AppConfig.Storage
 import com.vpnautoinstall.app.lock.LockController
 import com.vpnautoinstall.app.probe.AndroidDirectSocketProvider
 import com.vpnautoinstall.app.probe.DiagnosticsRunner
@@ -32,18 +33,22 @@ class AppContainer(context: Context) : VaultAccess {
     val scriptAssembler by lazy { ScriptAssembler(AssetScriptSource(context)).also { it.verifyChecksums() } }
     val preferences = PreferencesRepository(context)
     val lock = LockController(SystemClock::elapsedRealtime)
+    private val keys = MasterKeyProvider(File(context.noBackupFilesDir, Storage.VAULT_DIR_NAME))
+    private val vaultMutex = Mutex()
     val diagnostics = DiagnosticsRunner(this) { DirectProber(AndroidDirectSocketProvider(context)) }
     private val database by lazy {
-        Room.databaseBuilder(context, AppDatabase::class.java, "provisioning.db").build()
+        Room.databaseBuilder(context, AppDatabase::class.java, Storage.DATABASE_NAME).build()
     }
     val jobs by lazy { ProvisionJobStore(database.provisionJobs()) }
     val provisioning by lazy {
         ProvisioningCoordinator(lock, jobs, this, SshDeploymentRunner(this) { DeployPlanner(scriptAssembler) })
     }
-    private val keys = MasterKeyProvider(File(context.noBackupFilesDir, "vault"))
-    private val vaultMutex = Mutex()
 
-    /** Serialized read/modify/write scope. Do not retain repositories or secrets in UI state. */
+    /**
+     * Serialized read/modify/write scope. Do not retain repositories or secrets in UI state.
+     * The final requireAccess fails closed if access expired during the operation: a completed
+     * write is not rolled back, but its result must not escape to a locked caller.
+     */
     override suspend fun <T> withVault(
         lease: LockController.ServiceLease?,
         operation: (VaultRepository) -> T,

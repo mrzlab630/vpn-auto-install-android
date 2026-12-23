@@ -109,6 +109,30 @@ class VultrClientTest {
         assertTrue(waits.isEmpty())
     }
 
+    @Test fun rateLimitedKeyAndDnsPostsAreNeverReplayed() {
+        enqueue("busy", 429)
+        assertThrows(CloudError::class.java) { client.registerKey("ssh-ed25519 abcdef") }
+        assertEquals("POST", request().method)
+        enqueue("""{"records":[]}""")
+        enqueue("busy", 429)
+        assertThrows(CloudError::class.java) {
+            client.upsertDns("example.org", "vpn.example.org", "192.0.2.1")
+        }
+        assertEquals("GET", request().method)
+        assertEquals("POST", request().method)
+        assertEquals(3, server.requestCount)
+        assertTrue(waits.isEmpty())
+    }
+
+    @Test fun reflectedBearerNeverBecomesACursorOrResourcePath() {
+        enqueue(page("1", "?cursor=next-${key.reveal()}"))
+        val failure = assertThrows(CloudError::class.java) { client.listInstances() }
+        assertFalse(failure.stackTraceToString().contains(key.reveal()))
+        assertThrows(CloudError::class.java) { client.getInstance(key.reveal()) }
+        assertEquals(1, server.requestCount)
+        assertEquals("/v2/instances", request().path)
+    }
+
     @Test fun accessControlAndMalformedResponsesNeverEchoSecrets() {
         for (code in listOf(401, 403)) {
             enqueue("raw: ${key.reveal()}", code)

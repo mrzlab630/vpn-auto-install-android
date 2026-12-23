@@ -1,6 +1,7 @@
 package com.vpnautoinstall.app.provisioning
 
 import com.vpnautoinstall.app.VaultAccess
+import com.vpnautoinstall.app.config.AppConfig.Provisioning
 import com.vpnautoinstall.app.lock.LockController
 import com.vpnautoinstall.app.lock.LockController.ServiceLease
 import com.vpnautoinstall.app.provisioning.ProvisionJobState.*
@@ -8,6 +9,7 @@ import com.vpnautoinstall.core.cloud.CloudError
 import com.vpnautoinstall.core.cloud.CreatedInstance
 import com.vpnautoinstall.core.cloud.VultrApi
 import com.vpnautoinstall.core.cloud.VultrClient
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.crypto.Ed25519Keys
 import com.vpnautoinstall.core.deploy.SettingsValidator
 import com.vpnautoinstall.core.model.CloudMeta
@@ -213,7 +215,7 @@ class ProvisioningCoordinator(
         }
         val record = (previous ?: ServerRecord(job.jobId, job.hostname, job.ipv4)).copy(
             host = job.ipv4,
-            sshPort = previous?.sshPort ?: sibling?.sshPort ?: 22,
+            sshPort = previous?.sshPort ?: sibling?.sshPort ?: Ssh.DEFAULT_PORT,
             sshUser = previous?.sshUser ?: sibling?.sshUser ?: "root",
             sshPassword = previous?.sshPassword ?: sibling?.sshPassword ?: password?.takeUnless { it.isEmpty() },
             sshPrivateKey = privateKey ?: previous?.sshPrivateKey ?: sibling?.sshPrivateKey,
@@ -231,11 +233,14 @@ class ProvisioningCoordinator(
 
     private suspend fun poll(api: VultrApi, job: ProvisionJobEntity): VultrInstance {
         val id = checkNotNull(job.instanceId)
-        repeat(60) { attempt ->
+        repeat(Provisioning.POLL_ATTEMPTS) { attempt ->
             val server = runInterruptible { api.getInstance(id) }
             check(server.id == id)
             if (server.ready(job.enableIpv6)) return server
-            if (attempt < 59) pause(minOf(15_000L, 2_000L shl minOf(attempt, 3)))
+            if (attempt + 1 < Provisioning.POLL_ATTEMPTS) {
+                val shift = minOf(attempt, Provisioning.POLL_MAX_SHIFT)
+                pause(minOf(Provisioning.POLL_MAX_DELAY_MS, Provisioning.POLL_INITIAL_DELAY_MS shl shift))
+            }
         }
         throw CloudError("Vultr: время ожидания запуска VPS истекло.")
     }

@@ -23,6 +23,17 @@ class LockControllerTest {
         assertTrue(lock.isLocked.value)
     }
 
+    @Test fun lockedVaultRequiresAValidLeaseAndReportsTypedDenial() {
+        assertThrows(VaultLockedException::class.java) { lock.requireAccess() }
+        lock.onAuthenticationSucceeded()
+        val lease = lock.acquireServiceLease()
+        lock.lockNow()
+        lock.requireAccess(lease)
+        lease.close()
+        assertThrows(VaultLockedException::class.java) { lock.requireAccess(lease) }
+        assertThrows(VaultLockedException::class.java) { lock.acquireServiceLease() }
+    }
+
     @Test fun immediateLockIgnoresStaleAuthenticationWhileBackgrounded() {
         lock.onAuthenticationSucceeded()
         assertNull(lock.onBackground())

@@ -1,5 +1,7 @@
 package com.vpnautoinstall.core.deploy
 
+import com.vpnautoinstall.core.config.CoreConfig.Profile
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.model.NaiveTransport
 import com.vpnautoinstall.core.model.RealityTransport
 import com.vpnautoinstall.core.model.ServerRecord
@@ -75,7 +77,9 @@ object SettingsValidator {
         val kind = VpnProtocol.fromId(protocol)
         listener(kind, listenPort)
         require(profilePrefix.matches(prefix)) { "Неверный префикс профиля." }
-        require(profileCount in 1..100) { "Нужно от 1 до 100 профилей." }
+        require(profileCount in Profile.MIN_PROFILES..Profile.MAX_PROFILES) {
+            "Нужно от ${Profile.MIN_PROFILES} до ${Profile.MAX_PROFILES} профилей."
+        }
         when (kind) {
             VpnProtocol.HYSTERIA2 -> {
                 domain(domain)
@@ -121,7 +125,7 @@ class DeployPlan internal constructor(
     val donor: DonorPreflight? = null,
 ) {
     val isInstall get() = action == DeployAction.INSTALL
-    val maxBytes: Int? get() = if (action == DeployAction.DETECT) 4096 else null
+    val maxBytes: Int? get() = if (action == DeployAction.DETECT) Ssh.DETECT_OUTPUT_CAP_BYTES else null
 
     fun command(isRoot: Boolean, remoteDir: String? = null): String {
         if (!isInstall) return "bash -s -- $arguments"

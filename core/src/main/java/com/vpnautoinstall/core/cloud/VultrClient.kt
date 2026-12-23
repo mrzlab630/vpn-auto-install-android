@@ -1,5 +1,6 @@
 package com.vpnautoinstall.core.cloud
 
+import com.vpnautoinstall.core.config.CoreConfig.Vultr
 import com.vpnautoinstall.core.deploy.SettingsValidator
 import com.vpnautoinstall.core.model.ProxyConfig
 import com.vpnautoinstall.core.model.SecretString
@@ -40,7 +41,7 @@ class VultrClient internal constructor(
     private val sleeper: (Long) -> Unit = Thread::sleep,
 ) : VultrApi {
     constructor(apiKey: SecretString, proxyConfig: ProxyConfig? = null) :
-        this(apiKey, DEFAULT_BASE_URL, proxyConfig)
+        this(apiKey, Vultr.PRODUCTION_BASE_URL, proxyConfig)
 
     private val base = baseUrl.toHttpUrlOrNull() ?: throw CloudError("Vultr: неверный адрес API.")
 
@@ -48,7 +49,7 @@ class VultrClient internal constructor(
         if (apiKey.isEmpty() || apiKey.reveal().any { it.code !in 33..126 }) {
             throw CloudError("Vultr: неверный формат API-ключа.")
         }
-        if (baseUrl != DEFAULT_BASE_URL && !(base.scheme == "http" &&
+        if (baseUrl != Vultr.PRODUCTION_BASE_URL && !(base.scheme == "http" &&
                 base.host in setOf("localhost", "127.0.0.1") && base.username.isEmpty() &&
                 base.password.isEmpty() && base.query == null && base.fragment == null)
         ) throw CloudError("Vultr: недопустимый адрес API.")
@@ -80,7 +81,7 @@ class VultrClient internal constructor(
         .filter { plan ->
             val id = plan.text("id")
             val family = plan.text("type").ifBlank { id.substringBefore('-') }
-            family in setOf("vc2", "vhf", "vhp", "voc", "vx1") &&
+            family in Vultr.ALLOWED_PLAN_FAMILIES &&
                 !id.endsWith("-v6") && !id.endsWith("-free") && plan.number("monthly_cost") > 2.50
         }
         .map { decode<VultrPlan>(it) }
@@ -200,8 +201,8 @@ class VultrClient internal constructor(
         val results = mutableListOf<JsonObject>()
         val seen = mutableSetOf<String>()
         var cursor: String? = null
-        repeat(1000) {
-            val page = request("GET", path, cursor = cursor) ?: invalid()
+        repeat(Vultr.MAX_PAGES) {
+            val page = request("GET", path, cursor = cursor, pageSize = Vultr.PAGE_SIZE) ?: invalid()
             page.array(key).forEach { item -> results.add(item as? JsonObject ?: invalid()) }
             val meta = page["meta"] ?: return results
             val links = (meta as? JsonObject ?: invalid())["links"] ?: return results
@@ -237,14 +238,25 @@ class VultrClient internal constructor(
     private fun get(path: String) = request("GET", path) ?: invalid()
     private fun send(method: String, path: String, body: JsonObject) = request(method, path, body) ?: invalid()
 
-    private fun request(method: String, path: String, body: JsonObject? = null, cursor: String? = null): JsonObject? {
+    private fun request(
+        method: String,
+        path: String,
+        body: JsonObject? = null,
+        cursor: String? = null,
+        pageSize: Int? = null,
+    ): JsonObject? {
+        // IDs and cursors can come from an untrusted response. Never replay a reflected bearer token in a URL.
+        val key = apiKey.reveal()
+        if (key in path.substringAfter('/', "") || cursor?.contains(key) == true) invalid()
         val url = base.newBuilder().addPathSegments(path).apply {
+            if (pageSize != null) addQueryParameter("per_page", pageSize.toString())
             if (cursor != null) addQueryParameter("cursor", cursor)
         }.build()
         val request = Request.Builder().url(url)
-            .header("Authorization", "Bearer ${apiKey.reveal()}")
+            .header("Authorization", "Bearer $key")
             .method(method, body?.toString()?.toRequestBody(jsonType)).build()
-        for (attempt in 1..3) {
+        val attempts = if (method == "POST") 1 else Vultr.MAX_RETRY_ATTEMPTS
+        for (attempt in 1..attempts) {
             val waitMs = try {
                 http.newCall(request).execute().use { response ->
                     val code = response.code
@@ -255,8 +267,7 @@ class VultrClient internal constructor(
                         if (raw.isEmpty() && method != "GET") return JsonObject(emptyMap())
                         return json.parseToJsonElement(raw) as? JsonObject ?: invalid()
                     }
-                    val retryable = code == 429 || (code == 503 && method != "POST")
-                    if (!retryable || attempt == 3 || (method == "POST" && path == "instances")) httpError(code)
+                    if (attempt == attempts || (code != 429 && code != 503)) httpError(code)
                     val seconds = response.header(if (code == 503) RETRY_503 else "Retry-After")
                         ?.toLongOrNull()?.takeIf { it >= 0 }
                     seconds?.coerceAtMost(30)?.times(1000) ?: (500L shl (attempt - 1)) + Random.nextLong(250)
@@ -301,7 +312,6 @@ class VultrClient internal constructor(
     private fun badCursor(): Nothing = throw CloudError("Vultr: недопустимая ссылка пагинации.")
 
     private companion object {
-        const val DEFAULT_BASE_URL = "https://api.vultr.com/v2"
         const val RETRY_503 = "X-VpnAI-Retry-503"
         val tokenPattern = Regex("[A-Za-z0-9_+-]{1,2048}={0,2}")
         val osVersion = Regex("""^(Ubuntu|Debian)\s+(\d+)(?:\.(\d+))?\b""", RegexOption.IGNORE_CASE)
@@ -312,7 +322,10 @@ class VultrClient internal constructor(
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
-            .callTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(Vultr.CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .connectTimeout(Vultr.CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(Vultr.READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .writeTimeout(Vultr.WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .addNetworkInterceptor { chain ->
                 val response = chain.proceed(chain.request())
                 // OkHttp's follow-up interceptor retries 503 Retry-After: 0 even when

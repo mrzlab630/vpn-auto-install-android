@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.R
+import com.vpnautoinstall.app.config.AppConfig.Ui
 import com.vpnautoinstall.app.ui.deploy.DirectDeployWizardScreen
 import com.vpnautoinstall.app.ui.diagnostics.ServerDiagnosticsScreen
 import com.vpnautoinstall.app.ui.qr.QrExportScreen
@@ -91,7 +92,7 @@ internal fun AppShell(
     val accent = if (selected == Tab.Vultr) colors.secondary else colors.primary
     val indicator = if (selected == Tab.Vultr) colors.secondaryContainer else colors.primaryContainer
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 840.dp
+        val wide = maxWidth >= Ui.NAV_RAIL_BREAKPOINT_DP.dp
         Scaffold(
             snackbarHost = { SnackbarHost(documents.snackbar) },
             bottomBar = {
@@ -151,9 +152,9 @@ internal fun AppShell(
                                 onQr = { openQr(inspected, it) })
                         } else {
                             Column(
-                                Modifier.widthIn(max = 720.dp).fillMaxWidth()
-                                    .verticalScroll(rememberScrollState()).padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(24.dp),
+                                Modifier.widthIn(max = Ui.CONTENT_MAX_WIDTH_DP.dp).fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()).padding(Ui.SCREEN_PADDING_DP.dp),
+                                verticalArrangement = Arrangement.spacedBy(Ui.SECTION_GAP_DP.dp),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {

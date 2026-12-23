@@ -1,6 +1,7 @@
 package com.vpnautoinstall.app.provisioning
 
 import com.vpnautoinstall.app.VaultAccess
+import com.vpnautoinstall.app.config.AppConfig.Provisioning
 import com.vpnautoinstall.app.lock.LockController.ServiceLease
 import com.vpnautoinstall.core.cloud.CloudError
 import com.vpnautoinstall.core.deploy.DeployPlanner
@@ -46,13 +47,13 @@ internal class SshDeploymentRunner(
         if (endpoint.sshPrivateKey?.isEmpty() != false && endpoint.sshPassword?.isEmpty() != false) {
             throw CloudError("В хранилище и ответе Vultr нет учётных данных SSH.")
         }
-        repeat(24) { attempt ->
+        repeat(Provisioning.SSH_ATTEMPTS) { attempt ->
             try {
                 runInterruptible { factory.checkConnection(endpoint) }
                 return
             } catch (error: InstallError) {
-                if (attempt == 23) throw error
-                delay(5_000)
+                if (attempt + 1 == Provisioning.SSH_ATTEMPTS) throw error
+                delay(Provisioning.SSH_RETRY_DELAY_MS)
             }
         }
     }

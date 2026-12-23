@@ -1,8 +1,10 @@
 package com.vpnautoinstall.core.net
 
 import com.jcraft.jsch.Proxy
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.model.ProxyConfig
 import com.vpnautoinstall.core.model.ProxyType
+import com.vpnautoinstall.core.util.HostPort
 import java.io.IOException
 import java.io.InputStream
 import java.net.IDN
@@ -17,7 +19,6 @@ import javax.net.SocketFactory
 class ProxyException(message: String) : IOException(message)
 
 object ProxyTunnel {
-    private const val DEFAULT_TIMEOUT = 15_000
     private const val HEADER_LIMIT = 16 * 1024
     private val statusLine = Regex("""HTTP/1\.[01] ([0-9]{3})(?: .*)?""")
 
@@ -25,13 +26,13 @@ object ProxyTunnel {
         config: ProxyConfig,
         targetHost: String,
         targetPort: Int,
-        timeoutMs: Int = DEFAULT_TIMEOUT,
+        timeoutMs: Int = Ssh.CONNECT_TIMEOUT_MS,
     ): Socket = TunnelSocket(config, timeoutMs).apply {
         connect(InetSocketAddress.createUnresolved(targetHost, checkedPort(targetPort)))
     }
 
     /** OkHttp creates an unconnected socket and calls connect(address, timeout) later. */
-    fun asSocketFactory(config: ProxyConfig, timeoutMs: Int = DEFAULT_TIMEOUT): SocketFactory =
+    fun asSocketFactory(config: ProxyConfig, timeoutMs: Int = Ssh.CONNECT_TIMEOUT_MS): SocketFactory =
         object : SocketFactory() {
             override fun createSocket(): Socket = TunnelSocket(config, timeoutMs)
 
@@ -55,7 +56,7 @@ object ProxyTunnel {
                 createSocket(host.hostAddress!!, port, local, localPort)
         }
 
-    fun asJschProxy(config: ProxyConfig, timeoutMs: Int = DEFAULT_TIMEOUT): Proxy = object : Proxy {
+    fun asJschProxy(config: ProxyConfig, timeoutMs: Int = Ssh.CONNECT_TIMEOUT_MS): Proxy = object : Proxy {
         private var tunnel: Socket? = null
 
         override fun connect(factory: com.jcraft.jsch.SocketFactory?, host: String, port: Int, timeout: Int) {
@@ -122,7 +123,7 @@ object ProxyTunnel {
     }
 
     private fun http(socket: Socket, config: ProxyConfig, host: String, port: Int) {
-        val authority = if (':' in host) "[$host]:$port" else "$host:$port"
+        val authority = HostPort.format(host, port)
         val request = buildString {
             append("CONNECT $authority HTTP/1.1\r\nHost: $authority\r\n")
             if (config.hasCredentials) {

@@ -1,5 +1,6 @@
 package com.vpnautoinstall.core.deploy
 
+import com.vpnautoinstall.core.config.CoreConfig.Profile
 import com.vpnautoinstall.core.crypto.X25519
 import com.vpnautoinstall.core.model.NaiveTransport
 import com.vpnautoinstall.core.model.RealityTransport
@@ -8,6 +9,7 @@ import com.vpnautoinstall.core.model.StaticPage
 import com.vpnautoinstall.core.model.TlsMode
 import com.vpnautoinstall.core.model.VpnProtocol
 import com.vpnautoinstall.core.model.VpnSettings
+import com.vpnautoinstall.core.util.HostPort
 import java.net.URI
 import java.security.SecureRandom
 import java.util.Base64
@@ -76,7 +78,7 @@ object ConfigBuilder {
     fun build(settings: VpnSettings, ipv6: Boolean = false): InstallBundle {
         SettingsValidator.validate(settings)
         val protocol = VpnProtocol.fromId(settings.protocol)
-        val clients = (1..settings.profileCount).associate { n ->
+        val clients = (Profile.MIN_PROFILES..settings.profileCount).associate { n ->
             val credential = if (protocol == VpnProtocol.VLESS_REALITY) {
                 SecretString(UUID.randomUUID().toString())
             } else password()
@@ -180,7 +182,7 @@ object ConfigBuilder {
                         put("security", "reality")
                         putJsonObject("realitySettings") {
                             put("show", false)
-                            put("dest", "${s.realityDest}:${s.realityDestPort}")
+                            put("dest", HostPort.format(s.realityDest, s.realityDestPort))
                             put("xver", 0)
                             putJsonArray("serverNames") { add(s.realitySni) }
                             put("privateKey", privateKey.reveal())
@@ -290,7 +292,7 @@ object ConfigBuilder {
             val tls = uri.scheme == "https"
             val port = if (uri.port != -1) uri.port else if (tls) 443 else 80
             put("handler", "reverse_proxy")
-            putJsonArray("upstreams") { addJsonObject { put("dial", "${uri.host}:$port") } }
+            putJsonArray("upstreams") { addJsonObject { put("dial", HostPort.format(uri.host, port)) } }
             putJsonObject("headers") {
                 putJsonObject("request") {
                     putJsonObject("set") { putJsonArray("Host") { add(uri.authority) } }

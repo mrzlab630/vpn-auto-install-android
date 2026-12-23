@@ -75,6 +75,7 @@ import com.vpnautoinstall.core.profile.DesktopInterop
 import com.vpnautoinstall.core.profile.EncryptedBackup
 import com.vpnautoinstall.core.ssh.SshPublicInfo
 import com.vpnautoinstall.core.ssh.publicInfo
+import com.vpnautoinstall.core.util.runCatchingNonCancellation
 import com.vpnautoinstall.core.vault.VaultSshKey
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -574,7 +575,7 @@ private fun SshKeysSheet(container: AppContainer, dismiss: () -> Unit) {
     LaunchedEffect(Unit) {
         try {
             keys = container.withVault { repository ->
-                repository.load().availableSshKeys().mapNotNull { runCatching { it.publicInfo() }.getOrNull() }
+                repository.load().availableSshKeys().mapNotNull { runCatchingNonCancellation { it.publicInfo() }.getOrNull() }
             }
         } catch (e: CancellationException) {
             throw e

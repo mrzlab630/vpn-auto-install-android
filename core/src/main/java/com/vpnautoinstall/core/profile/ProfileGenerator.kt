@@ -1,5 +1,6 @@
 package com.vpnautoinstall.core.profile
 
+import com.vpnautoinstall.core.config.CoreConfig.Profile as ProfileConfig
 import com.vpnautoinstall.core.deploy.HysteriaBundle
 import com.vpnautoinstall.core.deploy.InstallBundle
 import com.vpnautoinstall.core.deploy.NaiveBundle
@@ -11,6 +12,7 @@ import com.vpnautoinstall.core.model.RemoteResult
 import com.vpnautoinstall.core.model.SecretString
 import com.vpnautoinstall.core.model.TlsMode
 import com.vpnautoinstall.core.model.VpnSettings
+import com.vpnautoinstall.core.util.HostPort
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -19,7 +21,7 @@ object ProfileGenerator {
     private const val HEX = "0123456789ABCDEF"
     private val pin = Regex("[0-9A-F]{64}")
 
-    fun fitsQr(uri: String): Boolean = uri.length <= 2953 && uri.all { it.code in 0x20..0x7e }
+    fun fitsQr(uri: String): Boolean = uri.length <= ProfileConfig.QR_MAX_BYTES && uri.all { it.code in 0x20..0x7e }
 
     // Encode each component, not the assembled URI. Form encoding would turn spaces into '+'.
     private fun quote(value: String) = buildString {
@@ -38,17 +40,17 @@ object ProfileGenerator {
         remote: RemoteResult,
     ): List<Profile> = with(settings) {
         require(protocol == bundle.protocol.id && remote.protocol == protocol)
-        require(profileCount in 1..100 && bundle.clients.size == profileCount) {
-            "Число клиентов должно совпадать с числом профилей (1–100)."
+        require(profileCount in ProfileConfig.MIN_PROFILES..ProfileConfig.MAX_PROFILES && bundle.clients.size == profileCount) {
+            "Число клиентов должно совпадать с числом профилей " +
+                "(${ProfileConfig.MIN_PROFILES}–${ProfileConfig.MAX_PROFILES})."
         }
         SettingsValidator.port(listenPort)
         val address = if (bundle is NaiveBundle || bundle is HysteriaBundle && tlsMode == TlsMode.ACME) {
             domain.also(SettingsValidator::domain)
         } else {
-            val literal = host.removeSurrounding("[", "]")
-            SettingsValidator.host(literal)
-            if (':' in literal) "[$literal]" else literal
+            host.removeSurrounding("[", "]").also(SettingsValidator::host)
         }
+        val authority = HostPort.format(address, listenPort)
 
         val fields = linkedMapOf<String, String>()
         val scheme = when (bundle) {
@@ -100,7 +102,7 @@ object ProfileGenerator {
         bundle.clients.map { (name, credential) ->
             val encodedName = quote(name)
             val user = if (bundle is XrayBundle) "" else "$encodedName:"
-            val uri = "$scheme://$user${quote(credential.reveal())}@$address:$listenPort$slash?$query#$encodedName"
+            val uri = "$scheme://$user${quote(credential.reveal())}@$authority$slash?$query#$encodedName"
             require(fitsQr(uri)) { "Ссылка не помещается в QR-код." }
             val secret = SecretString(uri)
             Profile(name, protocol, config = secret, uri = secret)

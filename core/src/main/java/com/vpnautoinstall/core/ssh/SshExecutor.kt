@@ -6,6 +6,7 @@ import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpATTRS
 import com.jcraft.jsch.SftpException
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.deploy.DeployAction
 import com.vpnautoinstall.core.deploy.DeployPlan
 import com.vpnautoinstall.core.deploy.InstallBundle
@@ -19,8 +20,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.schedule
 
 object SshExecutor {
-    private const val PASSWORD = "___HY2_SUDO_PASSWORD___"
-    private const val READY = "___HY2_SUDO_READY___"
     private const val DIRECTORY_MODE = 0x1c0 // 0700
     private const val FILE_MODE = 0x180 // 0600
 
@@ -69,7 +68,7 @@ object SshExecutor {
         val uploaded = mutableListOf<String>()
         try {
             try {
-                sftp.connect(CONNECT_TIMEOUT)
+                sftp.connect(Ssh.CONNECT_TIMEOUT_MS)
                 sftp.mkdir(dir)
                 created = true
                 val initial = sftp.lstat(dir)
@@ -137,23 +136,26 @@ object SshExecutor {
         maxBytes: Int? = null,
     ): Int {
         val root = endpoint.sshUser == "root"
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(if (isInstall) 900 else 30)
+        val timeoutMs = if (isInstall) Ssh.INSTALL_TIMEOUT_MS else Ssh.ACTION_TIMEOUT_MS
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         require(maxBytes == null || maxBytes >= 0)
-        var remaining = if (command.endsWith(" --detect")) minOf(maxBytes ?: 4096, 4096) else maxBytes
+        var remaining = if (command.endsWith(" --detect")) {
+            minOf(maxBytes ?: Ssh.DETECT_OUTPUT_CAP_BYTES, Ssh.DETECT_OUTPUT_CAP_BYTES)
+        } else maxBytes
         val timer = Timer("ssh-command-timeout", true)
 
         fun attempt(interactive: Boolean): Int? {
             val channel = session.openChannel("exec") as ChannelExec
             val timeout = timer.schedule(remainingMillis(deadline)) { channel.disconnect() }
             try {
-                val sudo = if (interactive) "sudo -S -p '\n$PASSWORD\n'" else "sudo -n"
-                val wrapper = """bash -c 'echo; echo $READY; exec "$@"' --"""
+                val sudo = if (interactive) "sudo -S -p '\n${Ssh.SUDO_PROMPT_MARKER}\n'" else "sudo -n"
+                val wrapper = """bash -c 'echo; echo ${Ssh.SUDO_READY_MARKER}; exec "$@"' --"""
                 val remote = if (root) command else "$sudo -- $wrapper $command"
                 // sudo writes the prompt to stderr; preserve ordering with stdout on one pipe.
                 channel.setCommand("$remote 2>&1")
                 val input = channel.inputStream
                 val stdin = channel.outputStream
-                channel.connect(minOf(CONNECT_TIMEOUT.toLong(), remainingMillis(deadline)).toInt())
+                channel.connect(minOf(Ssh.CONNECT_TIMEOUT_MS.toLong(), remainingMillis(deadline)).toInt())
                 var ready = root
                 var prompted = false
                 fun sendInput() {
@@ -166,11 +168,11 @@ object SshExecutor {
                     line.reset()
                     when {
                         ready -> onLine(text)
-                        text == READY -> {
+                        text == Ssh.SUDO_READY_MARKER -> {
                             ready = true
                             sendInput()
                         }
-                        interactive && text == PASSWORD -> {
+                        interactive && text == Ssh.SUDO_PROMPT_MARKER -> {
                             val password = endpoint.sshPassword?.reveal()
                             if (prompted || password.isNullOrEmpty() || '\n' in password || '\r' in password) {
                                 throw InstallError("sudo", "Нужен корректный пароль sudo или доступ без пароля.")

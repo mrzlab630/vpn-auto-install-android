@@ -16,8 +16,9 @@ import com.vpnautoinstall.app.provisioning.ProvisionJobState
 import com.vpnautoinstall.app.ui.diagnostics.DiagnosticsPanel
 import com.vpnautoinstall.app.ui.theme.Aurora
 import com.vpnautoinstall.app.ui.util.SensitiveClipboard
-import com.vpnautoinstall.core.model.VpnProtocol
 import com.vpnautoinstall.core.model.VultrInstance
+import com.vpnautoinstall.core.util.displayLabel
+import com.vpnautoinstall.core.util.protocolLabel
 
 private enum class InspectorSheet { INSTALL, WARNING, DESTROY }
 
@@ -52,7 +53,7 @@ internal fun VpsInspectorScreen(vm: VultrViewModel, server: VultrInstance, jobs:
             Text("Прокси на VPS", style = MaterialTheme.typography.titleLarge)
             Pill("В библиотеке", Aurora.Success)
             if (library.isEmpty()) Detail("Сохранённых подключений нет.")
-            library.forEach { id -> Text(VpnProtocol.entries.firstOrNull { it.id == id }?.title ?: id) }
+            library.forEach { id -> Text(protocolLabel(id)) }
             Pill("Вне библиотеки")
             val report = vm.detection
             if (report == null) {
@@ -63,7 +64,7 @@ internal fun VpsInspectorScreen(vm: VultrViewModel, server: VultrInstance, jobs:
                 }
                 if (found.isEmpty()) Detail("Другие службы не обнаружены.")
                 found.forEach { (kind, status) ->
-                    Text(kind.title + if (status.active) " · работает" else " · остановлена")
+                    Text(kind.displayLabel + if (status.active) " · работает" else " · остановлена")
                     if (status.listeningPorts.isNotEmpty()) Detail(status.listeningPorts.joinToString())
                 }
             }

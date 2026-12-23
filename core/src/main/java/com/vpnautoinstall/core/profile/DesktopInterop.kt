@@ -1,5 +1,7 @@
 package com.vpnautoinstall.core.profile
 
+import com.vpnautoinstall.core.config.CoreConfig.Profile as ProfileConfig
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.deploy.SettingsValidator
 import com.vpnautoinstall.core.model.CloudMeta
 import com.vpnautoinstall.core.model.NaiveTransport
@@ -12,6 +14,8 @@ import com.vpnautoinstall.core.model.StaticPage
 import com.vpnautoinstall.core.model.TlsMode
 import com.vpnautoinstall.core.model.VpnProtocol
 import com.vpnautoinstall.core.model.VpnSettings
+import com.vpnautoinstall.core.util.HostPort
+import com.vpnautoinstall.core.util.displayLabel
 import java.net.URI
 import java.time.Instant
 import java.time.LocalDateTime
@@ -42,13 +46,9 @@ object DesktopInterop {
     fun exportTxt(host: String, settings: VpnSettings, profiles: List<Profile>): String {
         val literal = host.removeSurrounding("[", "]")
         SettingsValidator.host(literal)
-        val address = if (':' in literal) "[$literal]" else literal
-        val label = when (VpnProtocol.fromId(settings.protocol)) {
-            VpnProtocol.HYSTERIA2 -> "Hysteria 2"
-            VpnProtocol.VLESS_REALITY -> "VLESS REALITY"
-            VpnProtocol.NAIVEPROXY -> "NaiveProxy"
-        }
-        return profiles.joinToString("\n", prefix = "# $label · $address:${settings.listenPort}\n", postfix = "\n") {
+        val address = HostPort.format(literal, settings.listenPort)
+        val label = VpnProtocol.fromId(settings.protocol).displayLabel
+        return profiles.joinToString("\n", prefix = "# $label · $address\n", postfix = "\n") {
             clientUri(it)
         }
     }
@@ -143,7 +143,7 @@ object DesktopInterop {
         val remote = record.child("remote") ?: record.child("result") ?: JsonObject(emptyMap())
         val list = (record["profiles"] ?: remote["profiles"])?.jsonArray.orEmpty()
         val sshOnly = library && fields.isNullOrEmpty() && list.isEmpty()
-        require(sshOnly || list.size in 1..100)
+        require(sshOnly || list.size in ProfileConfig.MIN_PROFILES..ProfileConfig.MAX_PROFILES)
         val settings = if (sshOnly) null else {
             val first = list.first()
             val uri = if (first is JsonObject) first.text("uri") else first.jsonPrimitive.contentOrNull
@@ -181,7 +181,7 @@ object DesktopInterop {
             id = record.text("id")?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
             name = record.text("name", "label", "display_name")?.takeIf { it.isNotBlank() } ?: host,
             host = host,
-            sshPort = record.number("ssh_port") ?: ssh.number("port") ?: 22,
+            sshPort = record.number("ssh_port") ?: ssh.number("port") ?: Ssh.DEFAULT_PORT,
             sshUser = record.text("ssh_user", "ssh_username") ?: ssh.text("username", "user") ?: "root",
             sshPassword = sshSecret("password"),
             sshPrivateKey = sshSecret("private_key"),

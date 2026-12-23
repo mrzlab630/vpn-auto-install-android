@@ -16,9 +16,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vpnautoinstall.app.config.AppConfig.Provisioning
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState.*
 import com.vpnautoinstall.app.ui.theme.Aurora
+import com.vpnautoinstall.core.util.protocolLabel
 
 @Composable
 internal fun DeployProgressScreen(vm: VultrViewModel, job: ProvisionJobEntity, onQr: (String) -> Unit) {
@@ -37,8 +39,9 @@ internal fun DeployProgressScreen(vm: VultrViewModel, job: ProvisionJobEntity, o
     ) {
         Panel {
             Text(job.hostname, style = MaterialTheme.typography.titleLarge)
+            Detail(protocolLabel(job.protocol))
             Text(job.progress(), color = if (job.state == FAILED) colors.error else colors.secondary)
-            LinearProgressIndicator(progress = { job.step() / 6f }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(progress = { job.step().toFloat() / Provisioning.PROGRESS_MAX }, modifier = Modifier.fillMaxWidth())
             stages.forEachIndexed { index, name ->
                 val step = index + 1
                 val skip = step == 3 && !job.usesAcme

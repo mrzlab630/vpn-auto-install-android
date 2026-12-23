@@ -64,7 +64,7 @@ class LockController(private val elapsedMillis: () -> Long) {
         } else {
             lease is Lease && lease.validFor(this)
         }
-        check(allowed) { "Vault access denied" }
+        if (!allowed) throw VaultLockedException()
     }
 
     /** Independent of UI lock state; close from the owning service's finally block. */

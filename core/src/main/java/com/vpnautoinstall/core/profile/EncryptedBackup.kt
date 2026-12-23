@@ -1,5 +1,6 @@
 package com.vpnautoinstall.core.profile
 
+import com.vpnautoinstall.core.config.CoreConfig.Backup
 import com.vpnautoinstall.core.model.SecretString
 import com.vpnautoinstall.core.model.ServerRecord
 import java.nio.ByteBuffer
@@ -16,32 +17,25 @@ import kotlinx.serialization.json.Json
 class BackupException : GeneralSecurityException("Неверная парольная фраза или повреждённый бэкап.")
 
 object EncryptedBackup {
-    private val magic = "VPNBK1".encodeToByteArray()
-    private const val VERSION: Byte = 1
-    private const val SALT_SIZE = 16
-    private const val IV_SIZE = 12
-    private const val TAG_SIZE = 16
-    private const val MIN_ITERATIONS = 210_000
-    // Reject pathological work factors before doing any work on unauthenticated input.
-    private const val MAX_ITERATIONS = 2_000_000
-    private val aad = "vpnbackup:v1".encodeToByteArray()
+    private val magic = Backup.MAGIC.encodeToByteArray()
+    private val aad = Backup.AAD.encodeToByteArray()
     private val random = SecureRandom()
     private val json = Json { encodeDefaults = true }
 
     fun encryptBackup(
         records: List<ServerRecord>,
         passphrase: SecretString,
-        iterations: Int = MIN_ITERATIONS,
+        iterations: Int = Backup.DEFAULT_ITERATIONS,
     ): ByteArray {
-        require(iterations in MIN_ITERATIONS..MAX_ITERATIONS && !passphrase.isEmpty())
-        val salt = ByteArray(SALT_SIZE).also(random::nextBytes)
-        val iv = ByteArray(IV_SIZE).also(random::nextBytes)
+        require(iterations in Backup.MIN_ITERATIONS..Backup.MAX_ITERATIONS && !passphrase.isEmpty())
+        val salt = ByteArray(Backup.SALT_BYTES).also(random::nextBytes)
+        val iv = ByteArray(Backup.IV_BYTES).also(random::nextBytes)
         val cipher = cipher(Cipher.ENCRYPT_MODE, passphrase, iterations, salt, iv)
         val plain = json.encodeToString(records).encodeToByteArray()
         return try {
             val encrypted = cipher.doFinal(plain)
             ByteBuffer.allocate(magic.size + 1 + 4 + salt.size + iv.size + encrypted.size)
-                .put(magic).put(VERSION).putInt(iterations).put(salt).put(iv).put(encrypted).array()
+                .put(magic).put(Backup.VERSION).putInt(iterations).put(salt).put(iv).put(encrypted).array()
         } finally {
             plain.fill(0)
         }
@@ -50,12 +44,12 @@ object EncryptedBackup {
     fun decryptBackup(payload: ByteArray, passphrase: SecretString): List<ServerRecord> = try {
         val input = ByteBuffer.wrap(payload)
         require(ByteArray(magic.size).also { input.get(it) }.contentEquals(magic))
-        require(input.get() == VERSION)
+        require(input.get() == Backup.VERSION)
         val iterations = input.int
-        require(iterations in MIN_ITERATIONS..MAX_ITERATIONS && !passphrase.isEmpty())
-        val salt = ByteArray(SALT_SIZE).also { input.get(it) }
-        val iv = ByteArray(IV_SIZE).also { input.get(it) }
-        require(input.remaining() >= TAG_SIZE)
+        require(iterations in Backup.MIN_ITERATIONS..Backup.MAX_ITERATIONS && !passphrase.isEmpty())
+        val salt = ByteArray(Backup.SALT_BYTES).also { input.get(it) }
+        val iv = ByteArray(Backup.IV_BYTES).also { input.get(it) }
+        require(input.remaining() >= Backup.TAG_BYTES)
         val cipher = cipher(Cipher.DECRYPT_MODE, passphrase, iterations, salt, iv)
         val plain = cipher.doFinal(payload, input.position(), input.remaining())
         try {
@@ -88,7 +82,7 @@ object EncryptedBackup {
         }
         return try {
             Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_SIZE * 8, iv))
+                init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(Backup.TAG_BYTES * 8, iv))
                 updateAAD(aad)
             }
         } finally {

@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import com.vpnautoinstall.core.config.CoreConfig.Vault
 import java.io.File
 import java.security.GeneralSecurityException
 import java.security.KeyStore
@@ -18,16 +19,19 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /** The non-exportable master key wraps a random 256-bit data key, never the vault payload. */
-class MasterKeyProvider(private val directory: File, private val alias: String = ALIAS) {
+class MasterKeyProvider(private val directory: File, private val alias: String = Vault.MASTER_KEY_ALIAS) {
     fun openStore(): VaultStore = synchronized(keyLock) {
         val envelope = File(directory, "vault.key")
         val wrapped = readIfPresent(envelope)
-        val keystore = KeyStore.getInstance(PROVIDER).apply { load(null) }
+        val keystore = KeyStore.getInstance(Vault.KEYSTORE_PROVIDER).apply { load(null) }
         val existing = keystore.getKey(alias, null) as? SecretKey
         if (existing == null && wrapped != null) {
             throw GeneralSecurityException("Vault master key missing")
         }
-        if (wrapped == null && directory.listFiles()?.any { it.extension == "vlt" || it.name == KNOWN_HOSTS } == true) {
+        if (wrapped == null && directory.listFiles()?.any {
+                it.extension == "vlt" || it.name == Vault.KNOWN_HOSTS_STORE
+            } == true
+        ) {
             throw GeneralSecurityException("Wrapped data key missing")
         }
 
@@ -68,7 +72,7 @@ class MasterKeyProvider(private val directory: File, private val alias: String =
             spec.setUnlockedDeviceRequired(false)
             if (strongBox) spec.setIsStrongBoxBacked(true)
         }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, Vault.KEYSTORE_PROVIDER).run {
             init(spec.build())
             generateKey()
         }
@@ -76,20 +80,29 @@ class MasterKeyProvider(private val directory: File, private val alias: String =
 
     @Suppress("DEPRECATION")
     private fun requireHardware(key: SecretKey) {
-        val factory = SecretKeyFactory.getInstance(key.algorithm, PROVIDER)
+        val factory = SecretKeyFactory.getInstance(key.algorithm, Vault.KEYSTORE_PROVIDER)
         val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        if (!info.isInsideSecureHardware) {
+        val hardware = if (Build.VERSION.SDK_INT >= 31) {
+            info.securityLevel in setOf(
+                KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
+                KeyProperties.SECURITY_LEVEL_STRONGBOX,
+                KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE,
+            )
+        } else {
+            info.isInsideSecureHardware
+        }
+        if (!hardware) {
             throw GeneralSecurityException("Hardware-backed AndroidKeyStore unavailable")
         }
     }
 
     private fun createDataKey(master: SecretKey, target: File): ByteArray {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
+        val cipher = Cipher.getInstance(Vault.WRAP_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, master)
         cipher.updateAAD(KEY_AAD)
-        val dek = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val dek = ByteArray(Vault.DEK_BYTES).also { SecureRandom().nextBytes(it) }
         try {
-            check(cipher.iv.size == IV_SIZE)
+            check(cipher.iv.size == Vault.IV_BYTES)
             writeAtomically(target, cipher.iv + cipher.doFinal(dek))
             return dek
         } catch (error: Exception) {
@@ -99,20 +112,18 @@ class MasterKeyProvider(private val directory: File, private val alias: String =
     }
 
     private fun unwrap(master: SecretKey, wrapped: ByteArray): ByteArray {
-        if (wrapped.size != IV_SIZE + 32 + 16) throw GeneralSecurityException("Invalid key envelope")
-        return Cipher.getInstance(TRANSFORMATION).run {
-            init(Cipher.DECRYPT_MODE, master, GCMParameterSpec(128, wrapped, 0, IV_SIZE))
+        if (wrapped.size != Vault.IV_BYTES + Vault.DEK_BYTES + Vault.GCM_TAG_BYTES) {
+            throw GeneralSecurityException("Invalid key envelope")
+        }
+        return Cipher.getInstance(Vault.WRAP_TRANSFORMATION).run {
+            init(Cipher.DECRYPT_MODE, master, GCMParameterSpec(Vault.GCM_TAG_BYTES * 8, wrapped, 0, Vault.IV_BYTES))
             updateAAD(KEY_AAD)
-            doFinal(wrapped, IV_SIZE, wrapped.size - IV_SIZE)
+            doFinal(wrapped, Vault.IV_BYTES, wrapped.size - Vault.IV_BYTES)
         }
     }
 
     private companion object {
-        const val PROVIDER = "AndroidKeyStore"
-        const val ALIAS = "vpn.vault.master.v1"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_SIZE = 12
-        val KEY_AAD = "vpnvault:v1:wrapped-dek".toByteArray()
+        val KEY_AAD = Vault.WRAPPED_DEK_AAD.toByteArray()
         val keyLock = Any()
     }
 }

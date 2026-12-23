@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vpnautoinstall.app.VpnAutoInstallApp
 import com.vpnautoinstall.app.provisioning.withClientProfiles
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.deploy.DeployPlanner
 import com.vpnautoinstall.core.deploy.SettingsValidator
 import com.vpnautoinstall.core.deploy.XrayBundle
@@ -15,6 +16,7 @@ import com.vpnautoinstall.core.ssh.HostKeyVerificationException
 import com.vpnautoinstall.core.ssh.InstallError
 import com.vpnautoinstall.core.ssh.SshExecutor
 import com.vpnautoinstall.core.ssh.SshSessionFactory
+import com.vpnautoinstall.core.util.runCatchingNonCancellation
 import com.vpnautoinstall.core.vault.VaultSshKey
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +25,7 @@ import kotlinx.coroutines.flow.update
 
 internal data class SshDraft(
     val host: String = "",
-    val port: Int = 22,
+    val port: Int = Ssh.DEFAULT_PORT,
     val user: String = "root",
     val keyId: String? = null,
     val password: SecretString = SecretString(""),
@@ -50,7 +52,7 @@ internal enum class DirectStep(val title: String) {
 
 internal class DirectDeployViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as VpnAutoInstallApp).container
-    private var checkJob: Job? = null
+    private var operation: Job? = null
     private val output = MutableStateFlow<List<String>>(emptyList())
     val logs = output.asStateFlow()
 
@@ -73,38 +75,43 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
     init {
         viewModelScope.launch {
             container.lock.isLocked.collect { locked ->
-                if (locked) {
-                    keys = emptyMap()
-                    if (step != DirectStep.PROGRESS || !busy) reset()
-                }
+                if (locked) reset()
             }
         }
     }
 
+    override fun onCleared() {
+        reset()
+        super.onCleared()
+    }
+
     suspend fun loadKeys() {
-        try {
-            keys = container.withVault { it.load().availableSshKeys().associate { key -> key.id to key.name } }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            error = "Не удалось открыть ключи SSH."
+        runCatchingNonCancellation {
+            container.withVault { it.load().availableSshKeys().associate { key -> key.id to key.name } }
+        }.onSuccess {
+            if (!container.lock.isLocked.value) keys = it
+        }.onFailure {
+            if (!container.lock.isLocked.value) error = "Не удалось открыть ключи SSH."
         }
     }
 
     fun edit(value: SshDraft) {
-        if (!busy && step == DirectStep.SSH) {
+        if (!container.lock.isLocked.value && !busy && step == DirectStep.SSH) {
             ssh = value
             challenge = null
             error = null
         }
     }
 
-    fun reset() {
-        if (step == DirectStep.PROGRESS && busy) return
-        checkJob?.cancel()
+    private fun reset() {
+        operation?.cancel()
+        operation = null
+        keys = emptyMap()
         busy = false
         step = DirectStep.SSH
-        edit(SshDraft())
+        ssh = SshDraft()
+        challenge = null
+        error = null
         vpn = VpnSettings(VpnProtocol.HYSTERIA2.id)
         output.value = emptyList()
         savedId = null
@@ -115,19 +122,19 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
             error = null
             step = DirectStep.SSH
         } else {
-            reset()
+            if (step != DirectStep.PROGRESS || !busy) reset()
             exit()
         }
     }
 
     fun checkSsh(approve: Boolean = false) {
-        if (busy || step != DirectStep.SSH) return
+        if (container.lock.isLocked.value || busy || step != DirectStep.SSH) return
         val draft = ssh
         val approved = if (approve) challenge?.actualFingerprint else null
         challenge = null
         error = null
         busy = true
-        checkJob = viewModelScope.launch {
+        operation = viewModelScope.launch {
             try {
                 val (endpoint, factory) = container.withVault { repository ->
                     draft.endpoint(repository.load().availableSshKeys()) to
@@ -138,9 +145,11 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
             } catch (e: CancellationException) {
                 throw e
             } catch (e: HostKeyVerificationException) {
+                ensureActive()
                 if (e.expectedFingerprint == null && approved == null) challenge = e
                 else error = "Ключ сервера изменился. Соединение отклонено."
             } catch (e: Exception) {
+                ensureActive()
                 error = when (e) {
                     is IllegalArgumentException, is InstallError -> e.message
                     else -> "Не удалось проверить подключение SSH."
@@ -152,7 +161,7 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
     }
 
     fun install() {
-        if (busy || step != DirectStep.SETTINGS) return
+        if (container.lock.isLocked.value || busy || step != DirectStep.SETTINGS) return
         val draft = ssh
         val settings = vpn
         try {
@@ -166,7 +175,7 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
         ssh = SshDraft()
         step = DirectStep.PROGRESS
         output.value = listOf("Подготовка конфигурации…")
-        viewModelScope.launch {
+        operation = viewModelScope.launch {
             try {
                 container.lock.acquireServiceLease().use { lease ->
                     val (endpoint, factory, plan) = container.withVault(lease) { repository ->
@@ -182,16 +191,19 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
                         }
                         Triple(endpoint, SshSessionFactory(repository), plan)
                     }
-                    val result = runInterruptible(Dispatchers.IO) {
-                        val remote = SshExecutor.executePlan(factory, endpoint, plan) { line ->
-                            output.update { (it + line.take(320)).takeLast(80) }
-                        } as RemoteResult
-                        remote.withClientProfiles(endpoint, checkNotNull(plan.bundle))
-                    }
-                    withContext(NonCancellable) {
-                        container.withVault(lease) { repository ->
-                            val snapshot = repository.load()
-                            repository.save(snapshot.copy(servers = snapshot.servers + endpoint.copy(result = result)))
+                    withContext(Dispatchers.IO) {
+                        val remote = runInterruptible {
+                            SshExecutor.executePlan(factory, endpoint, plan) { line ->
+                                output.update { if (isActive) (it + line.take(320)).takeLast(80) else it }
+                            } as RemoteResult
+                        }
+                        // Once the server reports success, commit credentials before dispatching back to the UI.
+                        val result = remote.withClientProfiles(endpoint, checkNotNull(plan.bundle))
+                        withContext(NonCancellable) {
+                            container.withVault(lease) { repository ->
+                                val snapshot = repository.load()
+                                repository.save(snapshot.copy(servers = snapshot.servers + endpoint.copy(result = result)))
+                            }
                         }
                     }
                     savedId = endpoint.id
@@ -199,6 +211,7 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 error = when (e) {
                     is HostKeyVerificationException -> "Ключ SSH не совпадает. Установка остановлена."
                     is InstallError -> e.message.take(320)
@@ -206,7 +219,7 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
                     else -> "Не удалось завершить установку. Проверьте сервер и хранилище."
                 }
             } finally {
-                busy = false
+                if (isActive) busy = false
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.vpnautoinstall.core.probe
 
+import com.vpnautoinstall.core.config.CoreConfig.Profile
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.model.DetectedService
 import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.Headline
@@ -88,8 +90,8 @@ object VerdictEngine {
 
     fun externalOnly(
         host: String,
-        sshPort: Int = 22,
-        vpnPort: Int = 443,
+        sshPort: Int = Ssh.DEFAULT_PORT,
+        vpnPort: Int = Profile.DEFAULT_LISTEN_PORT,
         prober: DirectProber,
     ): Diagnostics = synthesize(listOf(
         ProbeParam("ssh", ProbeState.SKIP, "no_ssh", "Нет данных SSH"),

@@ -4,6 +4,7 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.KeyPair
 import com.jcraft.jsch.Session
+import com.vpnautoinstall.core.config.CoreConfig.Ssh
 import com.vpnautoinstall.core.deploy.SettingsValidator
 import com.vpnautoinstall.core.crypto.Ed25519Keys
 import com.vpnautoinstall.core.model.ServerRecord
@@ -46,13 +47,6 @@ class SshSessionFactory(
         connect(endpoint).disconnect()
     }
 
-    fun connect(serverId: String): Session {
-        val snapshot = vault.load()
-        val endpoint = snapshot.servers.firstOrNull { it.id == serverId }
-            ?: throw InstallError("ssh", "Сервер не найден в хранилище.")
-        return connect(endpoint.copy(proxy = endpoint.proxy ?: snapshot.proxy))
-    }
-
     /** The caller owns the returned session and must disconnect it in finally. */
     fun connect(endpoint: ServerRecord): Session {
         SettingsValidator.endpoint(endpoint)
@@ -80,9 +74,9 @@ class SshSessionFactory(
             session.setConfig("PreferredAuthentications", if (key == null) "password" else "publickey")
             if (key == null) session.setPassword(requireNotNull(password).reveal())
             endpoint.proxy?.takeIf { it.host.isNotBlank() }?.let {
-                session.setProxy(ProxyTunnel.asJschProxy(it, CONNECT_TIMEOUT))
+                session.setProxy(ProxyTunnel.asJschProxy(it, Ssh.CONNECT_TIMEOUT_MS))
             }
-            session.connect(CONNECT_TIMEOUT)
+            session.connect(Ssh.CONNECT_TIMEOUT_MS)
             return session
         } catch (e: Exception) {
             session?.disconnect()
@@ -92,8 +86,6 @@ class SshSessionFactory(
         }
     }
 }
-
-internal const val CONNECT_TIMEOUT = 15_000
 
 /** Library exception text can include host banners, credentials or arbitrary server output. */
 internal fun sshError(error: Exception): InstallError {

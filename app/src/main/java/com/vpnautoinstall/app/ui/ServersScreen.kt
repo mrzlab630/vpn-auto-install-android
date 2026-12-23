@@ -24,15 +24,18 @@ import com.vpnautoinstall.app.ui.deploy.DirectStep
 import com.vpnautoinstall.app.ui.diagnostics.DiagnosticsViewModel
 import com.vpnautoinstall.app.ui.diagnostics.ServerRow
 import com.vpnautoinstall.app.ui.diagnostics.VerdictPill
+import com.vpnautoinstall.app.ui.util.HostFilter
 import com.vpnautoinstall.app.ui.vultr.Detail
 import com.vpnautoinstall.app.ui.vultr.Panel
 import com.vpnautoinstall.app.ui.vultr.Pill
 import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.ProbeState
 import com.vpnautoinstall.core.model.VpnProtocol
+import com.vpnautoinstall.core.util.displayLabel
 
 private enum class ServerFilter(val label: String) {
-    ALL("Все"), PROBLEMS("Проблемы"), VLESS("VLESS"), HY2("HY2"), NAIVE("NaiveProxy"), VULTR("Vultr");
+    ALL("Все"), PROBLEMS("Проблемы"), VLESS(VpnProtocol.VLESS_REALITY.displayLabel),
+    HY2(VpnProtocol.HYSTERIA2.displayLabel), NAIVE(VpnProtocol.NAIVEPROXY.displayLabel), VULTR("Vultr");
 
     fun matches(server: ServerRow, report: Diagnostics?): Boolean = when (this) {
         ALL -> true
@@ -89,9 +92,8 @@ private fun ServerList(
     var filter by rememberSaveable { mutableStateOf(ServerFilter.ALL) }
     val query = search.trim()
     val matching = servers.filter { row ->
-        filter.matches(row, vm.results[row.id]) &&
-            listOf(row.name, row.host, row.label).any { it.contains(query, ignoreCase = true) }
-    }.sortedBy { it.name.lowercase() }
+        filter.matches(row, vm.results[row.id]) && HostFilter.matches(query, row.name, row.host, row.label)
+    }
     val count = vm.checking.size
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
@@ -126,7 +128,7 @@ private fun ServerList(
             })
         }
     }
-    for (server in if (ascending) matching else matching.asReversed()) {
+    for (server in HostFilter.byName(matching, ascending) { it.name }) {
         key(server.id) {
             Panel(Modifier.clickable { onInspect(server.id) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
