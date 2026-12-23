@@ -1,17 +1,23 @@
 package com.vpnautoinstall.app.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vpnautoinstall.app.R
@@ -68,34 +74,46 @@ internal fun ServersScreen(
         diagnostics.reload(forceCloud = false, sharedCloud = cloudSnapshot, requestInstances = requestInstances)
     }
 
-    ScreenHeader(stringResource(R.string.servers), onLock) {
-        IconButton(
-            enabled = !diagnostics.discovering,
-            onClick = { scope.launch { diagnostics.reload(forceCloud = true, requestInstances = requestInstances) } },
+    Box(Modifier.testTag("screen_servers").fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.screenWidth().fillMaxHeight().verticalScroll(rememberScrollState())
+                .padding(horizontal = KitTokens.ScreenPadding)
+                .padding(top = KitTokens.ScreenPadding, bottom = KitTokens.FabClearance),
+            verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap),
         ) {
-            Icon(Icons.Outlined.Refresh, "Обновить список серверов", tint = MaterialTheme.colorScheme.primary)
+            ScreenHeader(stringResource(R.string.servers), onLock) {
+                IconButton(
+                    modifier = Modifier.size(KitTokens.IconButtonSize),
+                    enabled = !diagnostics.discovering,
+                    onClick = { scope.launch { diagnostics.reload(forceCloud = true, requestInstances = requestInstances) } },
+                ) {
+                    Icon(Icons.Outlined.Refresh, "Обновить список серверов", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (diagnostics.discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
+            val servers = diagnostics.servers
+            when {
+                diagnostics.failed -> ErrorBanner(stringResource(R.string.vault_error)) { attempt++ }
+                servers == null -> CircularProgressIndicator()
+                servers.isEmpty() && diagnostics.discovering -> Detail("Загружаем VPS Vultr…")
+                servers.isEmpty() -> EmptyStateCard(
+                    Icons.Outlined.Dns, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer,
+                    R.string.no_servers, R.string.servers_hint,
+                )
+                else -> ServerList(servers, diagnostics, onInspect, onQr, onOpenCloud)
+            }
         }
-    }
-
-    Button(onClick = onDeploy, modifier = Modifier.testTag("screen_servers").fillMaxWidth()) {
-        Icon(Icons.Outlined.Add, null)
-        Spacer(Modifier.width(KitTokens.CompactGap))
-        Text(if (vm.step == DirectStep.PROGRESS) "Ход установки SSH" else "Установить VPN по SSH")
-    }
-    if (diagnostics.discovering) LinearProgressIndicator(Modifier.fillMaxWidth())
-    val servers = diagnostics.servers
-    when {
-        diagnostics.failed -> ErrorBanner(stringResource(R.string.vault_error)) { attempt++ }
-        servers == null -> CircularProgressIndicator()
-        servers.isEmpty() && diagnostics.discovering -> Detail("Загружаем VPS Vultr…")
-        servers.isEmpty() -> EmptyStateCard(
-            Icons.Outlined.Dns, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer,
-            R.string.no_servers, R.string.servers_hint,
-        )
-        else -> ServerList(servers, diagnostics, onInspect, onQr, onOpenCloud)
+        Box(Modifier.align(Alignment.BottomCenter).screenWidth().padding(KitTokens.CardPadding),
+            contentAlignment = Alignment.BottomEnd) {
+            AuroraExtendedFab(
+                label = if (vm.step == DirectStep.PROGRESS) "Ход установки SSH" else "Добавить",
+                onClick = onDeploy,
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ServerList(
     servers: List<ServerRow>,
@@ -113,22 +131,38 @@ private fun ServerList(
     }
     val localIds = servers.filterNot { it.cloudOnly }.mapTo(mutableSetOf()) { it.id }
     val count = vm.checking.size
-    Column(verticalArrangement = Arrangement.spacedBy(KitTokens.RowGap)) {
+    Column(verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap)) {
         SearchAndFilterBar(
             search, { search = it }, "Имя, IP или протокол",
             ServerFilter.entries, filter, { it.label }, { filter = it },
             sortLabel = if (ascending) "А–Я" else "Я–А", onSort = { ascending = !ascending },
+            columns = 3,
         )
-        OutlinedButton(
-            onClick = { vm.check(localIds) },
-            enabled = count == 0 && localIds.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (count > 0) "Проверено · ${vm.completed} из $count" else "Проверить все · ${localIds.size}")
+        val colors = MaterialTheme.colorScheme
+        val batchShape = RoundedCornerShape(28.dp)
+        Box(Modifier.fillMaxWidth().height(44.dp).clip(batchShape)) {
+            Button(
+                onClick = { vm.check(localIds) },
+                enabled = count == 0 && localIds.isNotEmpty(),
+                modifier = Modifier.fillMaxSize(),
+                shape = batchShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primaryContainer, contentColor = colors.primary,
+                    disabledContainerColor = colors.primaryContainer,
+                    disabledContentColor = if (count > 0) colors.primary else colors.onSurfaceVariant,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                Icon(Icons.Outlined.MonitorHeart, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(KitTokens.CompactGap))
+                Text(if (count > 0) "Проверено · ${vm.completed} из $count" else "Проверить все · ${localIds.size}",
+                    fontSize = 15.sp)
+            }
+            if (count > 0) LinearProgressIndicator(
+                progress = { vm.completed.toFloat() / count },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+            )
         }
-        if (count > 0) LinearProgressIndicator(
-            progress = { vm.completed.toFloat() / count }, modifier = Modifier.fillMaxWidth(),
-        )
         vm.error?.let { ErrorBanner(it) }
         if (matching.isEmpty()) {
             Detail(when {
@@ -142,41 +176,59 @@ private fun ServerList(
         val server = records.first()
         key(server.id) {
             val cloud = server.cloud
-            ObsidianCard(onClick = {
-                if (server.cloudOnly && cloud != null) onOpenCloud(cloud.accountId.orEmpty(), cloud.instanceId)
-                else onInspect(server.id)
-            }) {
-                SectionHeader(server.name) {
-                    Icon(Icons.Outlined.ChevronRight, if (server.cloudOnly) "Открыть в Vultr" else "Открыть диагностику", tint = MaterialTheme.colorScheme.primary)
-                }
-                Detail(server.host)
-                val flag = records.firstNotNullOfOrNull { row ->
-                    vm.results[row.id]?.region?.flag?.takeIf { it.isNotBlank() }
-                } ?: RegionCatalog.flagForVultrRegion(cloud?.region)
-                val region = cloud?.region.orEmpty().uppercase(Locale.ROOT)
-                val source = when {
-                    !server.vultr -> "SSH"
-                    region.isBlank() -> "Vultr"
-                    else -> "Vultr · $region"
-                }
-                StatusPill("$flag $source".trimStart(), if (server.vultr) Tone.CLOUD else Tone.INFO)
+            val flag = records.firstNotNullOfOrNull { row ->
+                vm.results[row.id]?.region?.flag?.takeIf { it.isNotBlank() }
+            } ?: RegionCatalog.flagForVultrRegion(cloud?.region)
+            val region = cloud?.region.orEmpty().uppercase(Locale.ROOT)
+            val source = when {
+                !server.vultr -> "SSH"
+                region.isBlank() -> "Vultr"
+                else -> "Vultr $region"
+            }
+            HostCard(
+                name = server.name, address = server.host, flag = flag, cloud = server.vultr,
+                description = if (server.cloudOnly) "Открыть в Vultr" else "Открыть диагностику",
+                onClick = {
+                    if (server.cloudOnly && cloud != null) onOpenCloud(cloud.accountId.orEmpty(), cloud.instanceId)
+                    else onInspect(server.id)
+                },
+            ) {
                 records.forEachIndexed { index, row ->
-                    if (index > 0) HorizontalDivider()
-                    StatusPill(row.label, Tone.NEUTRAL)
-                    val result = vm.results[row.id]
-                    when {
-                        result != null -> VerdictPill(result)
-                        row.id in vm.checking -> StatusPill("Проверяем…", Tone.INFO)
-                        row.running == false -> StatusPill("VPS не готов", Tone.WARN)
-                        row.running == true -> StatusPill("VPS работает", Tone.OK)
-                        else -> StatusPill("Не проверен", Tone.NEUTRAL)
-                    }
-                    if (records.size > 1 || row.profiles.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            if (records.size > 1) TextButton(onClick = { onInspect(row.id) }) { Text("Диагностика") }
-                            if (row.profiles.isNotEmpty()) {
-                                TextButton(onClick = { onQr(row.id) }) { Text("QR · ${row.profiles.size}") }
+                    if (index > 0) RuleDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val label = when {
+                                row.protocol == null -> source
+                                row.profiles.isNotEmpty() -> "${row.label}\n$source"
+                                else -> "${row.label} · $source"
                             }
+                            Text(label, Modifier.align(Alignment.CenterVertically), fontSize = 13.sp,
+                                lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (records.size > 1) {
+                                TextButton(onClick = { onInspect(row.id) },
+                                    modifier = Modifier.align(Alignment.CenterVertically),
+                                    contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                    Text("Диагностика", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (row.profiles.isNotEmpty()) {
+                                TextButton(onClick = { onQr(row.id) },
+                                    modifier = Modifier.align(Alignment.CenterVertically).height(34.dp),
+                                    colors = ButtonDefaults.textButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                    Text("QR · ${row.profiles.size}", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                        val result = vm.results[row.id]
+                        when {
+                            result != null -> VerdictPill(result, maxLines = 1)
+                            row.id in vm.checking -> StatusPill("Проверяем…", Tone.INFO, maxLines = 1)
+                            row.running == false -> StatusPill("VPS не готов", Tone.WARN, maxLines = 1)
+                            row.running == true -> StatusPill("VPS работает", Tone.OK, maxLines = 1)
+                            else -> StatusPill("Не проверен", Tone.NEUTRAL, maxLines = 1)
                         }
                     }
                 }

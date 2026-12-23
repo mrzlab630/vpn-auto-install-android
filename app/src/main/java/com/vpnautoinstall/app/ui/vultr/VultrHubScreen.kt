@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
@@ -16,7 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.lock.IdentityConfirmationGate
@@ -54,7 +56,7 @@ internal fun VultrSection(
     Column(
         Modifier.screenWidth().fillMaxHeight().padding(horizontal = KitTokens.ScreenPadding)
             .padding(top = KitTokens.ScreenPadding),
-        verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
+        verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap),
     ) {
         ScreenHeader(vm.route.title, onLock, onBack = if (home) null else vm::back, cloud = true)
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.secondary)
@@ -86,8 +88,8 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
     val showJobs = pending + jobs.filter { it.state == ProvisionJobState.DONE }.take(1)
     Box(Modifier.testTag("screen_vultr").fillMaxSize()) {
         LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
-            contentPadding = PaddingValues(bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap),
+            contentPadding = PaddingValues(bottom = KitTokens.FabClearance),
         ) {
             vm.error?.let { error ->
                 item {
@@ -102,32 +104,40 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
                             R.string.no_vultr_accounts, R.string.vultr_hint)
                     }
                     item {
-                        Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Добавить аккаунт")
-                        }
+                        PrimaryPillButton("Добавить аккаунт", onClick = { adding = true },
+                            modifier = Modifier.fillMaxWidth())
                     }
                 }
             } else {
                 item {
                     val balance = vm.info?.balance
-                    ObsidianCard(high = true) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(vm.accounts[vm.accountId].orEmpty(), Modifier.weight(1f), color = colors.secondary)
-                            TextButton(onClick = { adding = true }, enabled = !vm.busy) { Text("+ Аккаунт") }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    ObsidianCard(color = colors.secondaryContainer) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
                             Column(Modifier.weight(1f)) {
-                                Text(if (balance != null && balance < 0) "Кредит" else "Баланс")
-                                Text(money(balance?.let { abs(it) }), style = MaterialTheme.typography.headlineLarge,
-                                    fontWeight = FontWeight.Bold)
+                                Text(vm.accounts[vm.accountId].orEmpty(), style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val title = if (balance != null && balance < 0) "Кредит" else "Баланс"
+                                Text("$title ${money(balance?.let { abs(it) })}", color = colors.secondary,
+                                    style = MaterialTheme.typography.headlineSmall, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                             }
-                            IconButton(onClick = vm::refreshBalance, enabled = !vm.refreshingBalance) {
+                            Icon(Icons.Outlined.CloudQueue, null, Modifier.size(28.dp), colors.secondary)
+                            IconButton(onClick = vm::refreshBalance, enabled = !vm.refreshingBalance,
+                                modifier = Modifier.size(KitTokens.IconButtonSize)) {
                                 RefreshIcon(vm.refreshingBalance, "Обновить баланс")
                             }
                         }
                         vm.balanceError?.let { ErrorBanner(it) }
-                        Text("Текущие расходы: ${money(vm.info?.pendingCharges)}   ·   VPS: ${vm.instances.size}",
-                            style = MaterialTheme.typography.bodyMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
+                            Text("Текущие расходы: ${money(vm.info?.pendingCharges)} · VPS: ${vm.instances.size}",
+                                Modifier.weight(1f), color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { adding = true }, enabled = !vm.busy,
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = colors.secondary)) {
+                                Text("+ Аккаунт")
+                            }
+                        }
                     }
                 }
                 if (vm.accounts.size > 1) item { AccountPicker(vm) }
@@ -139,7 +149,8 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
                 }
                 item {
                     SectionHeader("Серверы Vultr") {
-                        TextButton(onClick = vm::refreshInstances, enabled = !vm.refreshingInstances) {
+                        TextButton(onClick = vm::refreshInstances, enabled = !vm.refreshingInstances,
+                            contentPadding = PaddingValues(horizontal = 4.dp)) {
                             RefreshIcon(vm.refreshingInstances, "Обновить список VPS")
                             Spacer(Modifier.width(KitTokens.CompactGap))
                             Text("Обновить", color = colors.secondary)
@@ -150,6 +161,7 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
                         vm.search, { vm.search = it }, "Имя, IP или регион",
                         InstanceFilter.entries, vm.filter, { it.title }, { vm.filter = it },
                         sortLabel = vm.sort.title, onSort = { sorting = true },
+                        columns = 2,
                     ) {
                         DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
                             InstanceSort.entries.forEach { option ->
@@ -167,9 +179,8 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, 
                 items(filtered, key = { it.id }) { server -> InstanceCard(vm, server) }
             }
         }
-        if (vm.info != null) ExtendedFloatingActionButton(
-            text = { Text("Создать VPS") },
-            icon = { Icon(Icons.Outlined.Add, null) },
+        if (vm.info != null) AuroraExtendedFab(
+            label = "Создать VPS",
             onClick = vm::openWizard,
             modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = KitTokens.CardPadding),
             containerColor = colors.secondary, contentColor = colors.onSecondary,
@@ -202,16 +213,22 @@ internal fun AccountPicker(vm: VultrViewModel) {
 
 @Composable
 private fun InstanceCard(vm: VultrViewModel, server: VultrInstance) {
-    ObsidianCard(onClick = { vm.inspect(server) }) {
-        SectionHeader(server.displayName)
+    val flag = vm.checkedFlag(server) ?: RegionCatalog.flagForVultrRegion(server.region)
+    HostCard(
+        name = server.displayName, address = server.mainIp.ifBlank { "Ожидаем IP" },
+        flag = flag, cloud = true, description = "Открыть VPS", onClick = { vm.inspect(server) },
+    ) {
         val category = vm.category(server)
-        StatusPill(category.title, when (category) {
-            InstanceFilter.PENDING -> Tone.WARN
-            InstanceFilter.SAVED -> Tone.OK
-            else -> Tone.CLOUD
-        })
-        Text(server.mainIp.ifBlank { "Ожидаем IP" }, color = MaterialTheme.colorScheme.primary)
-        val flag = vm.checkedFlag(server) ?: RegionCatalog.flagForVultrRegion(server.region)
-        Detail("$flag ${server.region.uppercase(Locale.ROOT)}  ·  ${server.plan}  ·  ${money(vm.price(server))}/мес.".trimStart())
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
+            StatusPill(category.title, when (category) {
+                InstanceFilter.PENDING -> Tone.WARN
+                InstanceFilter.SAVED -> Tone.OK
+                else -> Tone.CLOUD
+            }, maxLines = 1)
+            Text("${server.region.uppercase(Locale.ROOT)} · ${money(vm.price(server))}/мес",
+                Modifier.weight(1f), fontSize = 13.sp, lineHeight = 18.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+        }
     }
 }

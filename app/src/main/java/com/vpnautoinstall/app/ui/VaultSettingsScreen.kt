@@ -3,10 +3,14 @@ package com.vpnautoinstall.app.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.vpnautoinstall.app.ui.components.ObsidianCard
+import com.vpnautoinstall.app.ui.components.RuleDivider
+import com.vpnautoinstall.app.ui.components.SectionHeader
 import com.vpnautoinstall.app.ui.settings.*
 import com.vpnautoinstall.app.ui.vultr.VultrViewModel
 import com.vpnautoinstall.core.model.CloudMeta
@@ -27,9 +31,15 @@ internal fun VaultSettingsScreen(
 ) {
     var changed by remember { mutableIntStateOf(0) }
     VaultStatus(loadSummary, documents.revision, changed)
-    VaultCredentialsSection(vultrVm) { changed++; onVaultChanged() }
-    VaultBackupSection(documents)
     VaultPrivacySection(settings, onSecureScreen, onTimeout)
+    SectionHeader("Ключи и данные")
+    ObsidianCard {
+        Column {
+            VaultCredentialsSection(vultrVm) { changed++; onVaultChanged() }
+            RuleDivider()
+            VaultBackupSection(documents)
+        }
+    }
 }
 
 internal enum class DocumentAction(val title: String) {

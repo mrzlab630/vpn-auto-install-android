@@ -99,9 +99,9 @@ class HardwareVaultAndUiTest {
                 assertTrue("App must start locked", app.container.lock.isLocked.value)
                 app.container.scriptAssembler.verifyChecksums()
             }
-            val expectedTexts = listOf("VPN AutoInstall", "Хранилище закрыто", "Разблокировать")
+            val expectedTexts = listOf("VPN AutoInstall", "Разблокировать")
             val found = waitForRenderedTexts(expectedTexts)
-            assertEquals("Expected Russian lock-screen UI text to render", expectedTexts.toSet(), found)
+            assertEquals("Expected accessible unlock description", expectedTexts.toSet(), found)
         }
     }
 

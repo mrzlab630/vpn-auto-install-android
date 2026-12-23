@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vpnautoinstall.app.R
@@ -47,7 +49,7 @@ internal fun ServerDiagnosticsScreen(
     val server = vm.servers?.firstOrNull { it.id == serverId }
     Column(
         Modifier.screenWidth().fillMaxHeight().verticalScroll(rememberScrollState()).padding(KitTokens.ScreenPadding),
-        verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
+        verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap),
     ) {
         ScreenHeader(server?.name ?: "Сервер", onLock, onBack)
         when {
@@ -59,21 +61,23 @@ internal fun ServerDiagnosticsScreen(
                 val cloud = server.cloud
                 val flag = report?.region?.flag.orEmpty().ifBlank { RegionCatalog.flagForVultrRegion(cloud?.region) }
                 val region = cloud?.region.orEmpty().uppercase(Locale.ROOT)
-                Detail(listOf("$flag ${server.host}".trimStart(), server.label, region)
-                    .filter(String::isNotBlank).joinToString(" · "))
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KitTokens.RowGap)) {
+                    FlagBadge(flag, cloud = server.vultr)
+                    Detail(listOf(server.host, server.label, region).filter(String::isNotBlank).joinToString(" · "))
+                }
                 val accountId = cloud?.accountId
                 if (server.vultr && cloud != null && !accountId.isNullOrBlank() && cloud.instanceId.isNotBlank()) {
-                    OutlinedButton(onClick = { onOpenVultr(accountId, cloud.instanceId) },
-                        modifier = Modifier.fillMaxWidth()) { Text("Открыть в Vultr") }
+                    TonalPillButton("Открыть в Vultr", onClick = { onOpenVultr(accountId, cloud.instanceId) },
+                        modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.CloudQueue)
                 }
                 val busy = serverId in vm.checking && report == null
                 ObsidianCard {
                     SectionHeader("Доступ SSH")
                     Detail("Проверьте отпечаток сервера и сохраните параметры входа в хранилище.")
-                    OutlinedButton(onClick = { access = server }, modifier = Modifier.fillMaxWidth(),
-                        enabled = serverId !in vm.checking) {
-                        Text(if (server.hasSsh) "Проверить SSH" else "Настроить доступ SSH")
-                    }
+                    TonalPillButton(if (server.hasSsh) "Проверить SSH" else "Настроить доступ SSH",
+                        onClick = { access = server }, modifier = Modifier.fillMaxWidth(),
+                        enabled = serverId !in vm.checking, icon = Icons.Outlined.Terminal)
                 }
                 access?.let { target ->
                     SshAccessSheet(target.address, target.name, target.id, target.cloud, { access = null }) { id ->
@@ -100,14 +104,18 @@ internal fun DiagnosticsPanel(
     action: String,
     onCheck: () -> Unit,
 ) {
-    ObsidianCard(high = true) {
+    ObsidianCard {
         if (report != null) {
             VerdictPill(report)
             SectionHeader(report.verdict)
             report.region?.let { region ->
-                SelectionContainer {
-                    Text(region.summaryLine, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.secondary)
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KitTokens.RowGap)) {
+                    FlagBadge(region.flag)
+                    SelectionContainer {
+                        Text(region.summaryLine.removePrefix(region.flag).trimStart(),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             if (report.headline == Headline.OK && report.params.any { it.state != ProbeState.OK }) {
@@ -118,9 +126,8 @@ internal fun DiagnosticsPanel(
             Detail("Проверим порты с устройства и, если есть доступ по SSH, состояние на VPS.")
         }
         if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Button(onClick = onCheck, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth()) {
-            Text(action)
-        }
+        PrimaryPillButton(action, onClick = onCheck, enabled = enabled && !checking,
+            modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.MonitorHeart)
     }
     if (report != null) Breakdown(report)
 }
@@ -134,20 +141,20 @@ private fun verdictTone(report: Diagnostics) = when (report.headline) {
 }
 
 @Composable
-internal fun VerdictPill(report: Diagnostics) {
+internal fun VerdictPill(report: Diagnostics, maxLines: Int = Int.MAX_VALUE) {
     val label = when (report.headline) {
         Headline.OK -> if (report.params.all { it.state == ProbeState.OK }) "В норме" else "Частичная проверка"
         Headline.DOWN -> "Проблема на VPS"
-        Headline.DPI -> "DPI / ТСПУ"
+        Headline.DPI -> "TLS/SNI обрыв"
         Headline.BLOCKED -> "Возможна блокировка"
         Headline.CERT -> "Проверить TLS"
         Headline.ERROR -> "Ошибка SSH"
         Headline.EXTERNAL -> "Без SSH"
     }
     when (report.params.firstOrNull { it.key == "ssh" }?.reason) {
-        "ssh_host_changed" -> StatusPill("Ключ SSH изменился", Tone.BAD)
-        "ssh_host_unverified" -> StatusPill("Подтвердите ключ SSH", Tone.WARN)
-        else -> StatusPill(label, verdictTone(report))
+        "ssh_host_changed" -> StatusPill("Ключ SSH изменился", Tone.BAD, maxLines = maxLines)
+        "ssh_host_unverified" -> StatusPill("Подтвердите ключ SSH", Tone.WARN, maxLines = maxLines)
+        else -> StatusPill(label, verdictTone(report), maxLines = maxLines)
     }
 }
 
@@ -164,7 +171,7 @@ private fun Breakdown(report: Diagnostics) {
         }
         if (expanded) {
             ProbeGroup("Через SSH", ssh) { selected = it }
-            if (ssh.isNotEmpty() && device.isNotEmpty()) HorizontalDivider()
+            if (ssh.isNotEmpty() && device.isNotEmpty()) RuleDivider()
             ProbeGroup("С устройства · без SSH-прокси", device) { selected = it }
         }
     }
@@ -180,23 +187,28 @@ private fun Breakdown(report: Diagnostics) {
 
 @Composable
 private fun ProbeGroup(title: String, params: List<ProbeParam>, onSelect: (ProbeParam) -> Unit) {
-    if (params.isNotEmpty()) SectionHeader(title)
-    for (param in params) {
-        val (label, tone) = when (param.state) {
-            ProbeState.OK -> "В норме" to Tone.OK
-            ProbeState.WARN -> "Внимание" to Tone.WARN
-            ProbeState.BAD -> "Ошибка" to Tone.BAD
-            ProbeState.SKIP -> "Пропуск" to Tone.NEUTRAL
-        }
-        Row(Modifier.fillMaxWidth().clickable { onSelect(param) }.heightIn(min = KitTokens.TouchTarget),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitTokens.RowGap)) {
-            Column(Modifier.weight(1f)) {
-                Text(param.title, style = MaterialTheme.typography.titleSmall)
-                Detail(param.detail)
+    val colors = MaterialTheme.colorScheme
+    if (params.isNotEmpty()) Column {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = colors.primary)
+        params.forEachIndexed { index, param ->
+            if (index > 0) RuleDivider()
+            val (label, tone) = when (param.state) {
+                ProbeState.OK -> "В норме" to Tone.OK
+                ProbeState.WARN -> "Внимание" to Tone.WARN
+                ProbeState.BAD -> "Ошибка" to Tone.BAD
+                ProbeState.SKIP -> "Пропуск" to Tone.NEUTRAL
             }
-            Column(horizontalAlignment = Alignment.End) {
-                StatusPill(label, tone)
-                param.latencyMs?.let { Text("$it мс", style = MaterialTheme.typography.labelMedium) }
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { onSelect(param) }.heightIn(min = 46.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(param.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                StatusPill(label, tone, maxLines = 1)
+                param.latencyMs?.let {
+                    Text("$it мс", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
+                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), colors.onSurfaceVariant)
             }
         }
     }
@@ -252,11 +264,8 @@ private fun RemoveServer(server: ServerRow, vm: DiagnosticsViewModel, onBack: ()
     var confirm by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val colors = MaterialTheme.colorScheme
-    TextButton(onClick = { confirm = true }, enabled = !removing && server.id !in vm.checking,
-        modifier = Modifier.fillMaxWidth()) {
-        Text("Удалить из библиотеки", color = colors.error)
-    }
+    DangerPillButton("Удалить из библиотеки", onClick = { confirm = true },
+        enabled = !removing && server.id !in vm.checking, modifier = Modifier.fillMaxWidth())
     error?.let { ErrorBanner(it) }
     if (confirm) ConfirmActionDialog(
         title = "Удалить ${server.name}?",

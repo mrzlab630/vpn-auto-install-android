@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun InlineToggleRow(
@@ -17,8 +18,8 @@ internal fun InlineToggleRow(
     onChange: (Boolean) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = KitTokens.TouchTarget)
-            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 54.dp).padding(vertical = KitTokens.CompactGap),
         horizontalArrangement = Arrangement.spacedBy(KitTokens.RowGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -22,14 +22,14 @@ internal fun EmptyStateCard(
 ) {
     ObsidianCard {
         Column(
-            Modifier.fillMaxWidth().padding(vertical = KitTokens.SectionGap),
-            verticalArrangement = Arrangement.spacedBy(KitTokens.RowGap),
+            Modifier.fillMaxWidth().padding(vertical = KitTokens.CompactGap),
+            verticalArrangement = Arrangement.spacedBy(KitTokens.CardGap),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Surface(shape = MaterialTheme.shapes.large, color = container) {
-                Icon(icon, null, Modifier.padding(KitTokens.CardPadding).size(KitTokens.HeroIconSize), tint)
+            Surface(shape = KitTokens.CardShape, color = container) {
+                Icon(icon, null, Modifier.padding(KitTokens.RowGap).size(KitTokens.HeroIconSize), tint)
             }
-            Text(stringResource(title), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+            Text(stringResource(title), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             Text(stringResource(description), Modifier.widthIn(max = 340.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center)

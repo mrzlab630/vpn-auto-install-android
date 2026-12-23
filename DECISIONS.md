@@ -60,3 +60,8 @@
 - **Context:** Hostname confirmation cannot prove the device owner is present, and location metadata must never affect blocking verdicts.
 - **Decision:** Gate VPS deletion behind a one-shot `IdentityConfirmationGate` served by an isolated `MainActivity` prompt (`BIOMETRIC_STRONG or DEVICE_CREDENTIAL` on API 30+, KeyguardManager fallback below), then revalidate selection/unlock state. Defer background auto-lock only while a prompt is pending, capped at 60s. Attach best-effort GeoIP/Vultr datacenter to `Diagnostics.region` after checks.
 - **Consequences:** Unlock and action confirmation never share a prompt or callback; GeoIP failures cannot change verdicts; a pending credential screen extends the unlocked window by at most the grace cap.
+
+## 2026-12-23 — Logo-only lock screen with accessible single control (android-ui-parity)
+- **Context:** The user asked for a minimal lock screen: only the logo, which is also the unlock button.
+- **Decision:** The locked state renders one `lock_unlock_button` Surface (`ic_shield_launcher`) labelled through `contentDescription` `Разблокировать VPN AutoInstall` and `Role.Button`. `ErrorBanner` and security settings appear only when an auth error exists. `FLAG_SECURE` is unchanged.
+- **Consequences:** Instrumentation asserts the description and the absence of visible lock text. Future lock-screen text or badges require updating `AdaptiveShellTest` and `HardwareVaultAndUiTest`.

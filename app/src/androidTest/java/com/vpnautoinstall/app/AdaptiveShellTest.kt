@@ -2,6 +2,8 @@ package com.vpnautoinstall.app
 
 import android.os.Build
 import android.view.WindowManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -28,9 +30,14 @@ class AdaptiveShellTest {
         compose.activityRule.scenario.onActivity {
             assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
         }
-        listOf("VPN AutoInstall", "Хранилище закрыто", "Разблокировать").forEach {
-            compose.onNodeWithText(it).assertIsDisplayed()
-        }
+        compose.onNodeWithTag("lock_unlock_button")
+            .assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(hasContentDescription("Разблокировать", substring = true))
+            .assert(hasContentDescription("VPN AutoInstall", substring = true))
+        compose.onNodeWithText("Хранилище закрыто").assertDoesNotExist()
+        compose.onNodeWithText("VPN AutoInstall").assertDoesNotExist()
+        compose.onNodeWithText("Разблокировать").assertDoesNotExist()
         assertInsideRoot("lock_unlock_button", strict = true)
     }
 

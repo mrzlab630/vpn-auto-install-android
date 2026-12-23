@@ -1,6 +1,9 @@
 package com.vpnautoinstall.app.ui.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,11 +28,9 @@ internal fun VaultCredentialsSection(vm: VultrViewModel, onChanged: () -> Unit) 
     val container = (LocalContext.current.applicationContext as VpnAutoInstallApp).container
     var account by remember { mutableStateOf(false) }
     var keys by remember { mutableStateOf(false) }
-    ObsidianCard {
-        SectionHeader("Ключи доступа")
-        OutlinedButton(onClick = { account = true }, modifier = Modifier.fillMaxWidth()) { Text("Ключ API Vultr") }
-        OutlinedButton(onClick = { keys = true }, modifier = Modifier.fillMaxWidth()) { Text("SSH-ключи") }
-    }
+    EntryRow(Icons.Outlined.Key, "Ключ API Vultr", "Подключение аккаунта Vultr", onClick = { account = true })
+    RuleDivider()
+    EntryRow(Icons.Outlined.Terminal, "SSH-ключи", "Открытые ключи и отпечатки", onClick = { keys = true })
     if (account) VultrAccountSheet(existing = true, dismiss = { account = false }, save = vm::saveAccount) {
         onChanged()
     }
@@ -74,7 +75,7 @@ private fun SshKeysSheet(container: AppContainer, dismiss: () -> Unit) {
         error?.let { ErrorBanner(it) }
         notice?.let { StatusPill(it, Tone.OK) }
         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Имя нового ключа") })
-        Button(onClick = {
+        PrimaryPillButton("Создать Ed25519", onClick = {
             val label = name.trim().ifBlank { "Ed25519 · ${keys.size + 1}" }
             busy = true
             notice = null
@@ -104,6 +105,6 @@ private fun SshKeysSheet(container: AppContainer, dismiss: () -> Unit) {
                     busy = false
                 }
             }
-        }, enabled = !busy && !loadFailed, modifier = Modifier.fillMaxWidth()) { Text("Создать Ed25519") }
+        }, enabled = !busy && !loadFailed, modifier = Modifier.fillMaxWidth())
     }
 }

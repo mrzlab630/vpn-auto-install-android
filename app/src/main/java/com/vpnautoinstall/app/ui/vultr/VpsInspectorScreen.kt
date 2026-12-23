@@ -1,6 +1,5 @@
 package com.vpnautoinstall.app.ui.vultr
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -9,7 +8,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.lock.IdentityConfirmationGate
 import com.vpnautoinstall.app.lock.IdentityError
@@ -67,7 +65,7 @@ internal fun VpsInspectorScreen(
     val configure = { sheet = InspectorSheet.SSH }
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(bottom = KitTokens.SectionGap),
-        verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
+        verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap),
     ) {
         VpsHeroCard(server, vm.price(server), vm.checkedFlag(server))
         if (pending != null) {
@@ -87,22 +85,24 @@ internal fun VpsInspectorScreen(
             }
             if (profiles.isEmpty()) {
                 Detail("Сохранённых профилей пока нет.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
-                    FilledTonalButton(onClick = if (ssh != null) readProfiles else configure, enabled = ready) {
-                        Text(if (ssh != null) "Считать с VPS" else "Настроить SSH")
-                    }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap),
+                    verticalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
+                    TonalPillButton(if (ssh != null) "Считать с VPS" else "Настроить SSH",
+                        onClick = if (ssh != null) readProfiles else configure, enabled = ready)
                     TextButton(onClick = importProfiles, enabled = !vm.busy) { Text("Импорт с ПК") }
                     if (pending == null) {
                         TextButton(onClick = install, enabled = ready) { Text("Установить VPN") }
                     }
                 }
             } else {
-                profiles.forEachIndexed { recordIndex, item ->
-                    item.profiles.forEachIndexed { index, name ->
-                        key(item.id, index) {
-                            if (recordIndex > 0 || index > 0) HorizontalDivider()
-                            CompactVpnProfileRow(item.id, index, protocolLabel(item.protocol), name, vm::profileUri) {
-                                onQr(item.id, it)
+                Column {
+                    profiles.forEachIndexed { recordIndex, item ->
+                        item.profiles.forEachIndexed { index, name ->
+                            key(item.id, index) {
+                                if (recordIndex > 0 || index > 0) RuleDivider()
+                                CompactVpnProfileRow(item.id, index, protocolLabel(item.protocol), name, vm::profileUri) {
+                                    onQr(item.id, it)
+                                }
                             }
                         }
                     }
@@ -122,19 +122,19 @@ internal fun VpsInspectorScreen(
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(if (ssh != null) "SSH настроен" else "SSH не настроен",
                     Modifier.padding(vertical = KitTokens.RowGap), style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = configure, enabled = ready) {
-                    Text(if (ssh != null) "Проверить SSH" else "Настроить SSH")
-                }
+                TonalPillButton(if (ssh != null) "Проверить SSH" else "Настроить SSH",
+                    onClick = configure, enabled = ready)
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap),
+                verticalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
                 if (pending == null) {
-                    FilledTonalButton(onClick = install, enabled = ready) { Text("Установить VPN") }
+                    TonalPillButton("Установить VPN", onClick = install, enabled = ready)
                 }
-                TextButton(onClick = { vm.detect() }, enabled = ready) { Text("Найти службы") }
+                TonalPillButton("Найти службы", onClick = { vm.detect() }, enabled = ready)
                 if (ssh != null) {
-                    TextButton(onClick = readProfiles, enabled = ready) { Text("Считать профили") }
+                    TonalPillButton("Считать профили", onClick = readProfiles, enabled = ready)
                 }
-                TextButton(onClick = importProfiles, enabled = !vm.busy) { Text("Импорт с ПК") }
+                TonalPillButton("Импорт с ПК", onClick = importProfiles, enabled = !vm.busy)
             }
             vm.detection?.let { report ->
                 val found = report.services.filter { (kind, status) ->
@@ -149,13 +149,12 @@ internal fun VpsInspectorScreen(
             }
         }
         destroyError?.let { ErrorBanner(it) }
-        OutlinedButton(
+        DangerPillButton(
+            label = "Уничтожить VPS",
             onClick = { destroyError = null; sheet = InspectorSheet.DESTROY },
             modifier = Modifier.fillMaxWidth(),
-            border = BorderStroke(1.dp, if (canDestroy) colors.error else colors.outlineVariant),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
             enabled = canDestroy,
-        ) { Text("Уничтожить VPS") }
+        )
         if (server.hostname.isBlank()) Detail("Для удаления необходимо имя хоста в Vultr.")
     }
 
@@ -173,8 +172,8 @@ internal fun VpsInspectorScreen(
             FormSheet("Установить протокол", dismiss) {
                 Detail("${server.displayName} · ${server.mainIp}. Новый VPS не покупается.")
                 VpnFields(vpn) { vpn = it }
-                Button(onClick = { dismiss(); vm.install(vpn) }, enabled = vpn.problem() == null && !vm.busy,
-                    modifier = Modifier.fillMaxWidth()) { Text("Начать установку") }
+                PrimaryPillButton("Начать установку", onClick = { dismiss(); vm.install(vpn) },
+                    enabled = vpn.problem() == null && !vm.busy, modifier = Modifier.fillMaxWidth())
             }
         }
         InspectorSheet.DESTROY -> ConfirmActionDialog(

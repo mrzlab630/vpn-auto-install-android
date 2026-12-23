@@ -8,9 +8,12 @@ import androidx.compose.material.icons.outlined.QrCode
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.vpnautoinstall.app.ui.util.SensitiveClipboard
 import kotlinx.coroutines.CancellationException
@@ -29,9 +32,11 @@ internal fun ProfileActionsCard(
         if (label != null) Detail(label)
         if (profiles.isEmpty()) Detail("Нет сохранённых профилей.")
         else Detail("Ссылки и QR-коды дают доступ к VPN. Передавайте их только доверенным людям.")
-        profiles.forEachIndexed { index, name ->
-            Text(name)
-            ProfileActions(recordId, index, profileUri, onQr)
+        Column {
+            profiles.forEachIndexed { index, name ->
+                if (index > 0) RuleDivider()
+                CompactVpnProfileRow(recordId, index, null, name, profileUri, onQr)
+            }
         }
     }
 }
@@ -41,27 +46,8 @@ internal fun ProfileActionsCard(
 internal fun CompactVpnProfileRow(
     recordId: String,
     index: Int,
-    protocol: String,
+    protocol: String?,
     name: String,
-    profileUri: suspend (String, Int) -> String,
-    onQr: (Int) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth()) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
-            StatusPill(protocol, Tone.INFO)
-            if (name.isNotBlank() && name != protocol) {
-                Text(name, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.titleSmall)
-            }
-        }
-        ProfileActions(recordId, index, profileUri, onQr)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ProfileActions(
-    recordId: String,
-    index: Int,
     profileUri: suspend (String, Int) -> String,
     onQr: (Int) -> Unit,
 ) {
@@ -88,20 +74,29 @@ private fun ProfileActions(
         }
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        ProfileButton(Icons.Outlined.ContentCopy, "Копировать") { export(false) }
-        ProfileButton(Icons.Outlined.QrCode, "QR") { onQr(index) }
-        ProfileButton(Icons.Outlined.Share, "Поделиться") { export(true) }
+        Column(Modifier.align(Alignment.CenterVertically).padding(vertical = 4.dp)) {
+            Text(name.ifBlank { protocol.orEmpty() }, style = MaterialTheme.typography.titleSmall)
+            if (protocol != null && name.isNotBlank() && name != protocol) {
+                Text(protocol, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Row(Modifier.align(Alignment.CenterVertically)) {
+            ProfileButton(Icons.Outlined.ContentCopy, "Коп.", "Копировать") { export(false) }
+            ProfileButton(Icons.Outlined.QrCode, "QR", "Показать QR-код") { onQr(index) }
+            ProfileButton(Icons.Outlined.Share, "Подел.", "Поделиться") { export(true) }
+        }
     }
     if (copied == true) StatusPill("Ссылка скопирована.", Tone.OK)
     if (copied == false) ErrorBanner("Не удалось передать профиль.")
 }
 
 @Composable
-private fun ProfileButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun ProfileButton(icon: ImageVector, label: String, description: String, onClick: () -> Unit) {
     TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 4.dp),
         modifier = Modifier.sizeIn(minWidth = KitTokens.TouchTarget, minHeight = KitTokens.TouchTarget)) {
-        Icon(icon, null, Modifier.size(KitTokens.SmallIconSize))
+        Icon(icon, null, Modifier.size(17.dp))
         Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium)
+        Text(label, Modifier.clearAndSetSemantics { contentDescription = description },
+            style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }

@@ -111,7 +111,7 @@ internal fun AppShell(
             bottomBar = {
                 if (!wide) {
                     NavigationBar(modifier = Modifier.testTag("nav_bar"),
-                        containerColor = colors.surfaceContainerLowest, tonalElevation = 0.dp) {
+                        containerColor = colors.surfaceContainer, tonalElevation = 0.dp) {
                         Tab.entries.forEach { tab ->
                             NavigationBarItem(
                                 modifier = Modifier.testTag(tab.tag),
@@ -136,7 +136,7 @@ internal fun AppShell(
                 if (wide) {
                     NavigationRail(
                         modifier = Modifier.testTag("nav_rail"),
-                        containerColor = colors.surfaceContainerLowest,
+                        containerColor = colors.surfaceContainer,
                         windowInsets = WindowInsets(0, 0, 0, 0),
                     ) {
                         Spacer(Modifier.height(KitTokens.ScreenPadding))
@@ -172,21 +172,19 @@ internal fun AppShell(
                         } else if (selected == Tab.Servers && inspected != null) {
                             ServerDiagnosticsScreen(inspected, onBack = { inspectedId = null }, onLock = onLock,
                                 onQr = { openQr(inspected, it) }, onOpenVultr = ::openCloud, onVaultChanged = ::vaultChanged)
+                        } else if (selected == Tab.Servers) {
+                            ServersScreen(revision, cloudSnapshot, vultrVm::requestInstances, onLock,
+                                onDeploy = { direct = true }, onQr = { openQr(it) }, onInspect = { inspectedId = it },
+                                onOpenCloud = ::openCloud, diagnostics = diagnostics)
                         } else {
                             Column(
                                 Modifier.screenWidth()
                                     .verticalScroll(rememberScrollState()).padding(KitTokens.ScreenPadding),
-                                verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
+                                verticalArrangement = Arrangement.spacedBy(KitTokens.ListGap),
                             ) {
-                                if (selected == Tab.Servers) {
-                                    ServersScreen(revision, cloudSnapshot, vultrVm::requestInstances, onLock,
-                                        onDeploy = { direct = true }, onQr = { openQr(it) }, onInspect = { inspectedId = it },
-                                        onOpenCloud = ::openCloud, diagnostics = diagnostics)
-                                } else {
-                                    ScreenHeader(stringResource(selected.title), onLock)
-                                    VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary,
-                                        vultrVm, ::vaultChanged)
-                                }
+                                ScreenHeader(stringResource(selected.title), onLock)
+                                VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary,
+                                    vultrVm, ::vaultChanged)
                             }
                         }
                     }

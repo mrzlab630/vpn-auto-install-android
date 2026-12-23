@@ -1,10 +1,10 @@
 package com.vpnautoinstall.app.ui.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,7 +28,6 @@ internal fun VaultPrivacySection(
     onSecureScreen: suspend (Boolean) -> Unit,
     onTimeout: suspend (Int) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var showTimeout by remember { mutableStateOf(false) }
     var writeFailed by remember { mutableStateOf(false) }
@@ -44,23 +43,16 @@ internal fun VaultPrivacySection(
         }
     }
 
+    SectionHeader(stringResource(R.string.protection))
     ObsidianCard {
-        SectionHeader(stringResource(R.string.protection))
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = KitTokens.TouchTarget).clickable { showTimeout = true },
-            horizontalArrangement = Arrangement.spacedBy(KitTokens.RowGap),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Timer, null, tint = colors.primary)
-            Column {
-                Text(stringResource(R.string.auto_lock), style = MaterialTheme.typography.titleMedium)
-                Text(timeoutText(settings.autoLockSeconds), color = colors.primary, style = MaterialTheme.typography.bodyMedium)
+        Column {
+            InlineToggleRow(stringResource(R.string.secure_screen), settings.secureScreen,
+                subtitle = stringResource(R.string.secure_screen_detail)) { enabled ->
+                persist { onSecureScreen(enabled) }
             }
-        }
-        HorizontalDivider()
-        InlineToggleRow(stringResource(R.string.secure_screen), settings.secureScreen,
-            subtitle = stringResource(R.string.secure_screen_detail)) { enabled ->
-            persist { onSecureScreen(enabled) }
+            RuleDivider()
+            EntryRow(Icons.Outlined.Timer, stringResource(R.string.auto_lock), timeoutText(settings.autoLockSeconds),
+                onClick = { showTimeout = true })
         }
         if (writeFailed) ErrorBanner(stringResource(R.string.prefs_error))
     }
@@ -126,10 +118,16 @@ internal fun VaultStatus(loadSummary: suspend () -> VaultSummary, revision: Int,
                     Text(stringResource(R.string.vault_loading))
                 }
             }
-            else -> ObsidianCard {
+            else -> ObsidianCard(color = MaterialTheme.colorScheme.primaryContainer) {
+                Row(horizontalArrangement = Arrangement.spacedBy(KitTokens.CardGap),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Shield, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(stringResource(R.string.vault_encryption), style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary)
+                }
                 StatusPill(stringResource(R.string.vault_open), Tone.OK)
-                Text(stringResource(R.string.vault_encryption), style = MaterialTheme.typography.bodyMedium)
-                Detail(stringResource(R.string.vault_counts, counts.servers, counts.accounts))
+                Text(stringResource(R.string.vault_counts, counts.servers, counts.accounts),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
