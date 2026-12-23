@@ -45,3 +45,8 @@
 - **Decision:** Keep typed policy in `CoreConfig` and `AppConfig`, with golden tests for compatibility-sensitive values. Use the internal Obsidian/Aurora Material 3 kit for all eleven screens, including exact-text confirmation for VPS deletion. Keep SAF launchers above the lock boundary.
 - **Verification:** Only emulator-gated instrumentation calls the existing internal authentication-success callback, then relocks. Compact, large-font phone and landscape tablet AVDs exercise navigation and the real vault failure state. `VaultEnvelopeTest` uses an isolated random DEK on every device.
 - **Consequences:** No production authentication bypass, software-key fallback or format migration. The hardware test probes a disposable alias before running; a software-only skip cannot replace the physical Pixel 6 gate. A failed vault open must offer retry, not an empty library.
+
+## 2026-12-23 — Verify Vultr keys before save, recover profiles read-only in memory (android-ux-v2)
+- **Context:** Existing VPS installs have no local profiles, and API keys were saved before explicit verification.
+- **Decision:** Split Vultr key entry into verify then save with invalidation on edit. Recover client profiles by reading fixed config paths over bounded SSH, deriving REALITY `pbk` in memory and never persisting/logging the private key or raw configs.
+- **Consequences:** Profile recovery requires verified SSH access with explicit TOFU pin approval. The unified Servers list is a projection merging vault records with live cloud inventory, never a second store; Room/DataStore hold no new secrets.
