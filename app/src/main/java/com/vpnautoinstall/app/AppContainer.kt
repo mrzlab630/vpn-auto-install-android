@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.room.Room
 import com.vpnautoinstall.app.config.AppConfig.Storage
+import com.vpnautoinstall.app.lock.IdentityConfirmationGate
 import com.vpnautoinstall.app.lock.LockController
 import com.vpnautoinstall.app.probe.AndroidDirectSocketProvider
 import com.vpnautoinstall.app.probe.DiagnosticsRunner
@@ -13,7 +14,6 @@ import com.vpnautoinstall.app.provisioning.ProvisioningCoordinator
 import com.vpnautoinstall.app.provisioning.SshDeploymentRunner
 import com.vpnautoinstall.core.deploy.DeployPlanner
 import com.vpnautoinstall.core.deploy.ScriptAssembler
-import com.vpnautoinstall.core.probe.DirectProber
 import com.vpnautoinstall.core.vault.MasterKeyProvider
 import com.vpnautoinstall.core.vault.VaultRepository
 import java.io.File
@@ -32,10 +32,11 @@ interface VaultAccess {
 class AppContainer(context: Context) : VaultAccess {
     val scriptAssembler by lazy { ScriptAssembler(AssetScriptSource(context)).also { it.verifyChecksums() } }
     val preferences = PreferencesRepository(context)
+    val identityGate = IdentityConfirmationGate()
     val lock = LockController(SystemClock::elapsedRealtime)
     private val keys = MasterKeyProvider(File(context.noBackupFilesDir, Storage.VAULT_DIR_NAME))
     private val vaultMutex = Mutex()
-    val diagnostics = DiagnosticsRunner(this) { DirectProber(AndroidDirectSocketProvider(context)) }
+    val diagnostics = DiagnosticsRunner(this) { AndroidDirectSocketProvider(context) }
     private val database by lazy {
         Room.databaseBuilder(context, AppDatabase::class.java, Storage.DATABASE_NAME).build()
     }

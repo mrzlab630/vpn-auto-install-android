@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -21,6 +22,10 @@ import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.Headline
 import com.vpnautoinstall.core.model.ProbeParam
 import com.vpnautoinstall.core.model.ProbeState
+import com.vpnautoinstall.core.probe.RegionCatalog
+import com.vpnautoinstall.core.probe.flag
+import com.vpnautoinstall.core.probe.summaryLine
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -50,14 +55,17 @@ internal fun ServerDiagnosticsScreen(
             vm.servers == null -> CircularProgressIndicator()
             server == null -> ErrorBanner("Сервер не найден.")
             else -> {
-                Detail("${server.host} · ${server.label}")
+                val report = vm.results[serverId]
                 val cloud = server.cloud
+                val flag = report?.region?.flag.orEmpty().ifBlank { RegionCatalog.flagForVultrRegion(cloud?.region) }
+                val region = cloud?.region.orEmpty().uppercase(Locale.ROOT)
+                Detail(listOf("$flag ${server.host}".trimStart(), server.label, region)
+                    .filter(String::isNotBlank).joinToString(" · "))
                 val accountId = cloud?.accountId
                 if (server.vultr && cloud != null && !accountId.isNullOrBlank() && cloud.instanceId.isNotBlank()) {
                     OutlinedButton(onClick = { onOpenVultr(accountId, cloud.instanceId) },
                         modifier = Modifier.fillMaxWidth()) { Text("Открыть в Vultr") }
                 }
-                val report = vm.results[serverId]
                 val busy = serverId in vm.checking && report == null
                 ObsidianCard {
                     SectionHeader("Доступ SSH")
@@ -96,6 +104,12 @@ internal fun DiagnosticsPanel(
         if (report != null) {
             VerdictPill(report)
             SectionHeader(report.verdict)
+            report.region?.let { region ->
+                SelectionContainer {
+                    Text(region.summaryLine, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.secondary)
+                }
+            }
             if (report.headline == Headline.OK && report.params.any { it.state != ProbeState.OK }) {
                 Detail("Не все проверки пройдены. В подробностях указано, что не удалось подтвердить.")
             }
@@ -202,7 +216,7 @@ private val ProbeParam.title get() = when (key) {
 
 private val ProbeParam.explanation get() = when (reason) {
     "no_ssh" -> "Нет сохранённых данных для входа. Без состояния службы на VPS нельзя установить причину недоступности."
-    "ssh_host_unverified" -> "В разделе «Доступ SSH» нажмите «Проверить SSH» и сверьте отпечаток с консолью сервера."
+    "ssh_host_unverified" -> "Нажмите «Проверить SSH» и сверьте отпечаток с консолью сервера."
     "ssh_host_changed" -> "Ключ отличается от сохранённого. Соединение отклонено. Уточните причину смены ключа у владельца VPS."
     "ssh_error" -> "Проверьте доступ, ключ сервера, настройки SSH и прокси. Ошибка SSH сама по себе не доказывает блокировку."
     "inactive" -> "Служба VPN остановлена. Проверьте конфигурацию и журнал службы на сервере."

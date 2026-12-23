@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">VPN AutoInstall</string>
+    <string name="destroy_identity_title">Подтвердите удаление VPS</string>
+    <string name="destroy_identity_subtitle">Сервер %1$s будет удалён безвозвратно.</string>
     <string name="auth_title">Открыть хранилище</string>
     <string name="auth_subtitle">Подтвердите личность для доступа к VPN AutoInstall</string>
     <string name="auth_credentials">Использовать код устройства</string>

@@ -27,6 +27,9 @@ import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.ProbeState
 import com.vpnautoinstall.core.model.VpnProtocol
 import com.vpnautoinstall.core.model.VultrInstance
+import com.vpnautoinstall.core.probe.RegionCatalog
+import com.vpnautoinstall.core.probe.flag
+import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -147,10 +150,16 @@ private fun ServerList(
                     Icon(Icons.Outlined.ChevronRight, if (server.cloudOnly) "Открыть в Vultr" else "Открыть диагностику", tint = MaterialTheme.colorScheme.primary)
                 }
                 Detail(server.host)
-                if (server.vultr) {
-                    val region = cloud?.region.orEmpty().uppercase()
-                    StatusPill(if (region.isBlank()) "Vultr" else "Vultr · $region", Tone.CLOUD)
-                } else StatusPill("SSH", Tone.INFO)
+                val flag = records.firstNotNullOfOrNull { row ->
+                    vm.results[row.id]?.region?.flag?.takeIf { it.isNotBlank() }
+                } ?: RegionCatalog.flagForVultrRegion(cloud?.region)
+                val region = cloud?.region.orEmpty().uppercase(Locale.ROOT)
+                val source = when {
+                    !server.vultr -> "SSH"
+                    region.isBlank() -> "Vultr"
+                    else -> "Vultr · $region"
+                }
+                StatusPill("$flag $source".trimStart(), if (server.vultr) Tone.CLOUD else Tone.INFO)
                 records.forEachIndexed { index, row ->
                     if (index > 0) HorizontalDivider()
                     StatusPill(row.label, Tone.NEUTRAL)

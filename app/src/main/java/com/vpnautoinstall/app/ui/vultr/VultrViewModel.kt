@@ -36,8 +36,8 @@ import com.vpnautoinstall.core.model.VultrInstance
 import com.vpnautoinstall.core.model.VultrOs
 import com.vpnautoinstall.core.model.VultrPlan
 import com.vpnautoinstall.core.model.VultrRegion
+import com.vpnautoinstall.core.probe.flag
 import com.vpnautoinstall.core.profile.DesktopInterop
-import com.vpnautoinstall.core.util.displayLabel
 import com.vpnautoinstall.core.util.runCatchingNonCancellation
 import com.vpnautoinstall.core.ssh.HostKeyVerificationException
 import com.vpnautoinstall.core.ssh.InstallError
@@ -55,6 +55,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+
+internal const val STALE_DESTROY_MESSAGE = "Состояние сервера изменилось. Удаление отменено."
+
+internal fun List<ProvisionJobEntity>.pendingFor(accountId: String, serverId: String) = firstOrNull {
+    it.accountId == accountId && it.instanceId == serverId &&
+        it.state != ProvisionJobState.CANCELLED && it.state != ProvisionJobState.DONE
+}
 
 internal enum class VultrRoute(val title: String) {
     HUB("Vultr"), INSPECTOR("Сервер VPS"), WIZARD("Создать VPS"), PROGRESS("Установка VPN")
@@ -165,6 +172,9 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         private set
     var detection by mutableStateOf<DetectionReport?>(null)
         private set
+    private val checkedFlags = mutableStateMapOf<String, String>()
+    fun checkedFlag(server: VultrInstance) = checkedFlags[server.id]
+
     var diagnostics by mutableStateOf<Diagnostics?>(null)
         private set
     var checking by mutableStateOf(false)
@@ -213,6 +223,8 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     }
 
     private fun clearSession() {
+        container.identityGate.cancelPending()
+        checkedFlags.clear()
         navigation?.cancel()
         navigation = null
         operation?.cancel()
@@ -267,7 +279,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
                     is CloudError -> failure.message
                     is HostKeyVerificationException -> if (failure.expectedFingerprint != null) {
                         "Ключ SSH изменился. Соединение отклонено."
-                    } else "Подтвердите ключ сервера в разделе «Доступ SSH» и повторите попытку."
+                    } else "Подтвердите ключ сервера в настройках SSH и повторите попытку."
                     is InstallError -> failure.message.take(320).ifBlank { "Проверьте доступ SSH и сохранённые учётные данные." }
                     else -> "Не удалось выполнить операцию. Проверьте доступ к хранилищу и сети."
                 }
@@ -510,7 +522,10 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         diagnostics = null
         try {
             val result = container.diagnostics.checkInstance(accountId, server)
-            if (selected?.id == server.id) diagnostics = result
+            if (selected?.id == server.id) {
+                diagnostics = result
+                result.region?.flag?.takeIf { it.isNotBlank() }?.let { checkedFlags[server.id] = it }
+            }
         } finally {
             if (currentCoroutineContext().isActive) checking = false
         }
@@ -533,7 +548,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
             val api = client()
             val current = runInterruptible(Dispatchers.IO) { api.getInstance(server.id) }
             val password = current.defaultPassword?.takeUnless { it.isEmpty() }
-                ?: throw InstallError("ssh", "Нет данных для входа. Настройте и проверьте «Доступ SSH».")
+                ?: throw InstallError("ssh", "Нет данных для входа. Настройте и проверьте доступ SSH.")
             if (server.mainIp != current.mainIp) throw CloudError("Адрес VPS изменился. Обновите список Vultr.")
             ServerRecord(name = current.displayName, host = current.mainIp, sshPassword = password)
         }
@@ -596,8 +611,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
             repository.save(data.copy(servers = records))
         }
         if (selected?.id == server.id) {
-            savedNotice = "Сохранено профилей: ${recovered.sumOf { it.profiles.size }} · " +
-                recovered.joinToString { it.protocol.displayLabel }
+            savedNotice = "Сохранено профилей: ${recovered.sumOf { it.profiles.size }}"
         }
         onVaultChanged()
         refreshLibrary()
@@ -606,14 +620,25 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     fun destroy(confirmation: String) = perform {
         val server = checkNotNull(selected)
         check(server.hostname.isNotBlank() && confirmation == server.hostname)
-        val api = client()
+        val targetAccount = accountId
+        val api = client(targetAccount)
         val hostname = runInterruptible(Dispatchers.IO) { api.getInstance(server.id).hostname }
         if (hostname != confirmation) throw CloudError("Имя сервера изменилось. Обновите список Vultr.")
         container.lock.requireAccess()
-        runInterruptible(Dispatchers.IO) { api.deleteInstance(server.id) }
-        instanceJobs.remove(accountId)?.cancel()
-        cachedInstances[accountId] = instances.filterNot { it.id == server.id }
-        back()
+        if (targetAccount != accountId || route != VultrRoute.INSPECTOR ||
+            jobs.value.pendingFor(targetAccount, server.id) != null ||
+            !VpsDestroyGuard.canExecute(confirmation, server.hostname, server.id, selected?.id, !container.lock.isLocked.value)
+        ) throw CloudError(STALE_DESTROY_MESSAGE)
+        runInterruptible(Dispatchers.IO) {
+            container.lock.requireAccess()
+            api.deleteInstance(server.id)
+        }
+        checkedFlags.remove(server.id)
+        instanceJobs.remove(targetAccount)?.cancel()
+        cachedInstances[targetAccount]?.let { rows ->
+            cachedInstances[targetAccount] = rows.filterNot { it.id == server.id }
+        }
+        if (targetAccount == accountId && selected?.id == server.id) back()
     }
 
     fun openWizard() {

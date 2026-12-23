@@ -24,4 +24,15 @@ data class Diagnostics(
     val headline: Headline,
     val verdict: String,
     val params: List<ProbeParam>,
+    val region: GeoRegion? = null,
+)
+
+@Serializable
+data class GeoRegion(
+    val ip: String = "",
+    val countryCode: String = "",
+    val country: String = "",
+    val city: String = "",
+    val isp: String = "",
+    val datacenter: String = "",
 )

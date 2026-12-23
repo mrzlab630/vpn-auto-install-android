@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.config.AppConfig.Ui
+import com.vpnautoinstall.app.lock.IdentityConfirmationGate
 import com.vpnautoinstall.app.ui.components.*
 import com.vpnautoinstall.app.ui.deploy.DirectDeployWizardScreen
 import com.vpnautoinstall.app.ui.diagnostics.DiagnosticsViewModel
@@ -65,6 +66,8 @@ private enum class Tab(@StringRes val title: Int, val icon: ImageVector, val tag
 
 @Composable
 internal fun AppShell(
+    identityGate: IdentityConfirmationGate,
+    isUnlocked: () -> Boolean,
     documents: VaultDocuments,
     settings: VaultSettings,
     onLock: () -> Unit,
@@ -162,7 +165,8 @@ internal fun AppShell(
                         if (serverId != null) {
                             QrExportScreen(serverId, documents, onBack = { qr = null }, onLock = onLock, initialIndex = qrIndex)
                         } else if (selected == Tab.Vultr) {
-                            VultrSection(onLock, ::openQr, vultrVm, documents, revision, ::vaultChanged)
+                            VultrSection(onLock, ::openQr, vultrVm, identityGate, isUnlocked,
+                                documents, revision, ::vaultChanged)
                         } else if (selected == Tab.Servers && direct) {
                             DirectDeployWizardScreen(onExit = { direct = false }, onLock = onLock, onQr = { openQr(it) })
                         } else if (selected == Tab.Servers && inspected != null) {

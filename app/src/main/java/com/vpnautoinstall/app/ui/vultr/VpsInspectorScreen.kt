@@ -1,12 +1,19 @@
 package com.vpnautoinstall.app.ui.vultr
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.vpnautoinstall.app.R
+import com.vpnautoinstall.app.lock.IdentityConfirmationGate
+import com.vpnautoinstall.app.lock.IdentityError
+import com.vpnautoinstall.app.lock.IdentityResult
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
 import com.vpnautoinstall.app.ui.ImportLink
@@ -18,9 +25,11 @@ import com.vpnautoinstall.app.ui.ssh.SshAccessSheet
 import com.vpnautoinstall.core.model.VultrInstance
 import com.vpnautoinstall.core.util.displayLabel
 import com.vpnautoinstall.core.util.protocolLabel
+import kotlinx.coroutines.launch
 
-private enum class InspectorSheet { SSH, INSTALL, WARNING, DESTROY }
+private enum class InspectorSheet { SSH, INSTALL, DESTROY }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VpsInspectorScreen(
     vm: VultrViewModel,
@@ -30,94 +39,123 @@ internal fun VpsInspectorScreen(
     revision: Int,
     onVaultChanged: () -> Unit,
     onQr: (String, Int) -> Unit,
+    identityGate: IdentityConfirmationGate,
+    isUnlocked: () -> Boolean,
 ) {
     var sheet by remember(server.id) { mutableStateOf<InspectorSheet?>(null) }
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var destroyError by remember(server.id) { mutableStateOf<String?>(null) }
+    val confirming by identityGate.pending.collectAsState()
+    DisposableEffect(server.id) {
+        onDispose { identityGate.cancelPending() }
+    }
     LaunchedEffect(vm.accountId, server.id, revision) { vm.refreshLibrary() }
     val cloud = CloudRef(vm.accountId, server).cloud
     val linked = vm.linked(server)
     val ssh = linked.firstOrNull { it.hasSsh }
     val record = ssh ?: linked.firstOrNull()
-    val library = vm.library[server.id].orEmpty()
-    val pending = jobs.firstOrNull {
-        it.accountId == vm.accountId && it.instanceId == server.id &&
-            it.state != ProvisionJobState.CANCELLED && it.state != ProvisionJobState.DONE
-    }
+    val library = linked.map { it.protocol }
+    val pending = jobs.pendingFor(vm.accountId, server.id)
+    val canDestroy = !vm.busy && pending == null && confirming == null && server.hostname.isNotBlank()
+    val ready = !vm.busy && server.ready(false)
+    val profiles = linked.filter { it.profiles.isNotEmpty() }
+    val readProfiles = { vm.recoverProfiles(onVaultChanged) }
+    val importProfiles = { documents.launchImportFor(ImportLink(cloud, server.mainIp, server.ipv6)) }
+    val install = { sheet = InspectorSheet.INSTALL }
+    val configure = { sheet = InspectorSheet.SSH }
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(bottom = KitTokens.SectionGap),
         verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
     ) {
-        vm.error?.let { ErrorBanner(it) }
-        ObsidianCard {
-            SectionHeader(server.displayName)
-            StatusPill("${server.status}  ·  ${server.region.uppercase()}  ·  ${money(vm.price(server))}/мес.", Tone.CLOUD)
-            Detail("${server.plan}  ·  ${server.os}")
-            Text("${server.vcpuCount} vCPU  ·  ${server.ram} МБ RAM  ·  ${server.disk} ГБ SSD")
-            HorizontalDivider()
-            KeyValueCopyRow("IPv4", server.mainIp)
-            KeyValueCopyRow("IPv6", server.ipv6)
-            KeyValueCopyRow("ID", server.id)
+        VpsHeroCard(server, vm.price(server), vm.checkedFlag(server))
+        if (pending != null) {
+            ObsidianCard(onClick = { vm.progress(pending.jobId) }) {
+                StatusPill(pending.progress(), if (pending.state == ProvisionJobState.FAILED) Tone.BAD else Tone.INFO)
+            }
         }
         ObsidianCard {
-            SectionHeader("Доступ SSH")
-            if (ssh == null) Detail("Укажите пароль или ключ SSH и сверьте отпечаток, чтобы считать профили.")
-            else StatusPill("Данные SSH сохранены", Tone.OK)
-            OutlinedButton(onClick = { sheet = InspectorSheet.SSH },
-                enabled = !vm.busy && server.ready(false), modifier = Modifier.fillMaxWidth()) {
-                Text(if (ssh == null) "Настроить доступ SSH" else "Проверить SSH")
+            SectionHeader("Профили VPN") {
+                if (profiles.isNotEmpty()) {
+                    if (ssh != null) {
+                        TextButton(onClick = readProfiles, enabled = ready) { Text("Считать") }
+                    } else if (pending == null) {
+                        TextButton(onClick = install, enabled = ready) { Text("+ VPN") }
+                    }
+                }
             }
-            Detail("Профили считываются без изменения настроек и служб на VPS.")
-            Button(onClick = { vm.recoverProfiles(onVaultChanged) },
-                enabled = !vm.busy && server.ready(false) && ssh != null, modifier = Modifier.fillMaxWidth()) {
-                Text("Считать профили с VPS")
+            if (profiles.isEmpty()) {
+                Detail("Сохранённых профилей пока нет.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
+                    FilledTonalButton(onClick = if (ssh != null) readProfiles else configure, enabled = ready) {
+                        Text(if (ssh != null) "Считать с VPS" else "Настроить SSH")
+                    }
+                    TextButton(onClick = importProfiles, enabled = !vm.busy) { Text("Импорт с ПК") }
+                    if (pending == null) {
+                        TextButton(onClick = install, enabled = ready) { Text("Установить VPN") }
+                    }
+                }
+            } else {
+                profiles.forEachIndexed { recordIndex, item ->
+                    item.profiles.forEachIndexed { index, name ->
+                        key(item.id, index) {
+                            if (recordIndex > 0 || index > 0) HorizontalDivider()
+                            CompactVpnProfileRow(item.id, index, protocolLabel(item.protocol), name, vm::profileUri) {
+                                onQr(item.id, it)
+                            }
+                        }
+                    }
+                }
+                Text("Ссылки и QR-коды дают доступ к VPN. Передавайте их только доверенным людям.",
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
-            OutlinedButton(onClick = { documents.launchImportFor(ImportLink(cloud, server.mainIp, server.ipv6)) },
-                enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Импортировать с ПК") }
             vm.savedNotice?.let { StatusPill(it, Tone.OK) }
         }
-        linked.filter { it.profiles.isNotEmpty() }.forEach { item ->
-            key(item.id) {
-                ProfileActionsCard(item.id, item.profiles, vm::profileUri, { onQr(item.id, it) }, protocolLabel(item.protocol))
-            }
-        }
+        vm.error?.let { ErrorBanner(it) }
         DiagnosticsPanel(
-            vm.diagnostics, vm.checking, !vm.busy && server.ready(false),
+            vm.diagnostics, vm.checking, ready,
             "Проверить блокировку", vm::checkBlocking,
         )
         ObsidianCard {
-            SectionHeader("Прокси на VPS")
-            StatusPill("В библиотеке", Tone.OK)
-            if (library.isEmpty()) Detail("Сохранённых подключений нет.")
-            library.forEach { id -> Text(protocolLabel(id)) }
-            StatusPill("Вне библиотеки", Tone.CLOUD)
-            val report = vm.detection
-            if (report == null) {
-                Detail("Проверка по SSH только читает список служб, конфигураций и портов.")
-            } else {
+            SectionHeader("Управление VPS")
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(if (ssh != null) "SSH настроен" else "SSH не настроен",
+                    Modifier.padding(vertical = KitTokens.RowGap), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = configure, enabled = ready) {
+                    Text(if (ssh != null) "Проверить SSH" else "Настроить SSH")
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
+                if (pending == null) {
+                    FilledTonalButton(onClick = install, enabled = ready) { Text("Установить VPN") }
+                }
+                TextButton(onClick = { vm.detect() }, enabled = ready) { Text("Найти службы") }
+                if (ssh != null) {
+                    TextButton(onClick = readProfiles, enabled = ready) { Text("Считать профили") }
+                }
+                TextButton(onClick = importProfiles, enabled = !vm.busy) { Text("Импорт с ПК") }
+            }
+            vm.detection?.let { report ->
                 val found = report.services.filter { (kind, status) ->
                     kind.id !in library && (status.configPresent || status.unitPresent || status.active)
                 }
                 if (found.isEmpty()) Detail("Другие службы не обнаружены.")
                 found.forEach { (kind, status) ->
-                    Text(kind.displayLabel + if (status.active) " · работает" else " · остановлена")
-                    if (status.listeningPorts.isNotEmpty()) Detail(status.listeningPorts.joinToString())
-                }
-            }
-            OutlinedButton(onClick = { vm.detect() }, enabled = !vm.busy && server.ready(false),
-                modifier = Modifier.fillMaxWidth()) { Text("Обнаружить SSH") }
-            if (pending == null) {
-                Button(onClick = { sheet = InspectorSheet.INSTALL }, enabled = !vm.busy && server.ready(false),
-                    modifier = Modifier.fillMaxWidth()) { Text("Установить протокол") }
-            } else {
-                Button(onClick = { vm.progress(pending.jobId) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(pending.progress())
+                    val state = if (status.active) "работает" else "остановлена"
+                    val ports = status.listeningPorts.joinToString()
+                    Detail("${kind.displayLabel} · $state" + if (ports.isBlank()) "" else " · $ports")
                 }
             }
         }
-        TextButton(onClick = { sheet = InspectorSheet.WARNING },
-            modifier = Modifier.fillMaxWidth(), enabled = !vm.busy && pending == null && server.hostname.isNotBlank()) {
-            Text("Уничтожить VPS", color = colors.error)
-        }
+        destroyError?.let { ErrorBanner(it) }
+        OutlinedButton(
+            onClick = { destroyError = null; sheet = InspectorSheet.DESTROY },
+            modifier = Modifier.fillMaxWidth(),
+            border = BorderStroke(1.dp, if (canDestroy) colors.error else colors.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
+            enabled = canDestroy,
+        ) { Text("Уничтожить VPS") }
         if (server.hostname.isBlank()) Detail("Для удаления необходимо имя хоста в Vultr.")
     }
 
@@ -139,28 +177,45 @@ internal fun VpsInspectorScreen(
                     modifier = Modifier.fillMaxWidth()) { Text("Начать установку") }
             }
         }
-        InspectorSheet.WARNING -> ConfirmActionDialog(
-            title = "Уничтожить VPS? · 1/2",
-            confirmLabel = "Продолжить",
-            onDismiss = dismiss,
-            onConfirm = { sheet = InspectorSheet.DESTROY },
-            destructive = true,
-            enabled = !vm.busy && pending == null && server.hostname.isNotBlank(),
-        ) {
-            Text("${server.displayName}  ·  ${server.mainIp}", color = colors.error)
-            Text("Vultr безвозвратно удалит сервер, его диски и все установленные протоколы.")
-            Detail("Записи в локальной библиотеке останутся. Откат операции невозможен.")
-        }
         InspectorSheet.DESTROY -> ConfirmActionDialog(
-            title = "Подтверждение · 2/2",
-            confirmLabel = "Уничтожить VPS в Vultr",
+            title = "Уничтожить VPS?",
+            confirmLabel = "Подтвердить личность",
             onDismiss = dismiss,
-            onConfirm = { typed -> dismiss(); vm.destroy(typed) },
+            onConfirm = { typed ->
+                dismiss()
+                scope.launch {
+                    when (val result = identityGate.confirm(
+                        context.getString(R.string.destroy_identity_title),
+                        context.getString(R.string.destroy_identity_subtitle, server.displayName),
+                    )) {
+                        IdentityResult.Verified -> if (
+                            VpsDestroyGuard.canExecute(typed, server.hostname, server.id, vm.selected?.id, isUnlocked()) &&
+                            !vm.busy && vm.selected?.hostname == server.hostname &&
+                            vm.route == VultrRoute.INSPECTOR && vm.accountId == cloud.accountId &&
+                            vm.jobs.value.pendingFor(vm.accountId, server.id) == null
+                        ) {
+                            vm.destroy(typed)
+                        } else {
+                            destroyError = STALE_DESTROY_MESSAGE
+                        }
+                        IdentityResult.Cancelled -> Unit
+                        is IdentityResult.Failed -> destroyError = when (result.error) {
+                            IdentityError.LOCKOUT -> "Слишком много попыток. Попробуйте позже."
+                            IdentityError.LOCKOUT_PERMANENT -> "Биометрия заблокирована. Разблокируйте устройство кодом."
+                            IdentityError.NO_HARDWARE -> context.getString(R.string.auth_setup)
+                            IdentityError.TIMEOUT -> "Время подтверждения истекло. Повторите попытку."
+                            IdentityError.UNAVAILABLE, IdentityError.UNKNOWN -> context.getString(R.string.auth_unavailable)
+                        }
+                    }
+                }
+            },
             destructive = true,
             requireExactText = server.hostname,
-            enabled = !vm.busy && pending == null,
+            enabled = canDestroy,
         ) {
-            Text("Введите точное имя хоста с учётом регистра:")
+            Text("${server.displayName} · ${server.mainIp}", color = colors.error)
+            Text("Vultr безвозвратно удалит сервер и все данные на его дисках. Локальные записи останутся.")
+            Detail("Введите точное имя хоста с учётом регистра, затем подтвердите удаление на устройстве.")
         }
         null -> Unit
     }

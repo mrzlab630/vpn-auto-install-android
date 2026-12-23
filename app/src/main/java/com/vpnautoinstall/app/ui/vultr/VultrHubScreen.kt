@@ -19,11 +19,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vpnautoinstall.app.R
+import com.vpnautoinstall.app.lock.IdentityConfirmationGate
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
 import com.vpnautoinstall.app.ui.VaultDocuments
 import com.vpnautoinstall.app.ui.components.*
 import com.vpnautoinstall.core.model.VultrInstance
+import com.vpnautoinstall.core.probe.RegionCatalog
 import com.vpnautoinstall.core.util.protocolLabel
 import java.util.Locale
 import kotlin.math.abs
@@ -35,6 +37,8 @@ internal fun VultrSection(
     onLock: () -> Unit,
     onQr: (String, Int) -> Unit,
     vm: VultrViewModel,
+    identityGate: IdentityConfirmationGate,
+    isUnlocked: () -> Boolean,
     documents: VaultDocuments,
     revision: Int,
     onVaultChanged: () -> Unit,
@@ -58,7 +62,8 @@ internal fun VultrSection(
             when (vm.route) {
                 VultrRoute.HUB -> VultrHubScreen(vm, jobs.filter { it.accountId == vm.accountId }, onVaultChanged)
                 VultrRoute.INSPECTOR -> vm.selected?.let {
-                    VpsInspectorScreen(vm, it, jobs, documents, revision, onVaultChanged, onQr)
+                    VpsInspectorScreen(vm, it, jobs, documents, revision, onVaultChanged, onQr,
+                        identityGate, isUnlocked)
                 }
                 VultrRoute.WIZARD -> VpsWizardScreen(vm)
                 VultrRoute.PROGRESS -> {
@@ -206,6 +211,7 @@ private fun InstanceCard(vm: VultrViewModel, server: VultrInstance) {
             else -> Tone.CLOUD
         })
         Text(server.mainIp.ifBlank { "Ожидаем IP" }, color = MaterialTheme.colorScheme.primary)
-        Detail("${server.region.uppercase()}  ·  ${server.plan}  ·  ${money(vm.price(server))}/мес.")
+        val flag = vm.checkedFlag(server) ?: RegionCatalog.flagForVultrRegion(server.region)
+        Detail("$flag ${server.region.uppercase(Locale.ROOT)}  ·  ${server.plan}  ·  ${money(vm.price(server))}/мес.".trimStart())
     }
 }

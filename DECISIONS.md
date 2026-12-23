@@ -55,3 +55,8 @@
 - **Context:** Re-entering tabs re-issued `account()`, `listInstances()` and `plans()`, and the Servers list duplicated instance discovery.
 - **Decision:** Keep per-account `info`/`instances` caches in `VultrViewModel` cleared on lock, expose a read-only `cloudSnapshot`, and have `DiagnosticsViewModel` merge it into its library with no network. Balance and instance refreshes are independent jobs; `plans()` loads lazily in the wizard only.
 - **Consequences:** Tab switches and cached `openInstance` cost 0 network calls. First Servers open may still fetch an account not yet listed. Failed instance fetches are only retried by an explicit refresh; nothing new is persisted to Room or DataStore.
+
+## 2026-12-23 — Require OS identity for destructive VPS deletion; keep GeoIP metadata outside verdicts (android-ux-v4)
+- **Context:** Hostname confirmation cannot prove the device owner is present, and location metadata must never affect blocking verdicts.
+- **Decision:** Gate VPS deletion behind a one-shot `IdentityConfirmationGate` served by an isolated `MainActivity` prompt (`BIOMETRIC_STRONG or DEVICE_CREDENTIAL` on API 30+, KeyguardManager fallback below), then revalidate selection/unlock state. Defer background auto-lock only while a prompt is pending, capped at 60s. Attach best-effort GeoIP/Vultr datacenter to `Diagnostics.region` after checks.
+- **Consequences:** Unlock and action confirmation never share a prompt or callback; GeoIP failures cannot change verdicts; a pending credential screen extends the unlocked window by at most the grace cap.

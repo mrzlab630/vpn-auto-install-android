@@ -14,7 +14,9 @@ import com.vpnautoinstall.core.model.VpnStatus
 import com.vpnautoinstall.core.model.VultrInstance
 import com.vpnautoinstall.core.probe.BatchProgress
 import com.vpnautoinstall.core.probe.DirectProber
+import com.vpnautoinstall.core.probe.DirectSocketProvider
 import com.vpnautoinstall.core.probe.FleetBatchRunner
+import com.vpnautoinstall.core.probe.IpGeoLookup
 import com.vpnautoinstall.core.probe.VerdictEngine
 import com.vpnautoinstall.core.ssh.HostKeyVerificationException
 import com.vpnautoinstall.core.ssh.InstallError
@@ -26,9 +28,10 @@ import kotlinx.coroutines.runInterruptible
 
 class DiagnosticsRunner(
     private val container: AppContainer,
-    private val direct: () -> DirectProber,
+    private val direct: () -> DirectSocketProvider,
 ) {
     private val fleet = FleetBatchRunner()
+    private val geoLookup by lazy { IpGeoLookup() }
 
     suspend fun checkServers(ids: Set<String>, onProgress: (BatchProgress) -> Unit) {
         // Release the vault mutex before opening sockets; only host-pin IO is needed during SSH.
@@ -51,19 +54,35 @@ class DiagnosticsRunner(
             val record = matches.maxByOrNull { (if (it.hasSsh) 2 else 0) + (if (it.settings != null) 1 else 0) }
             record?.copy(proxy = record.proxy ?: snapshot.proxy) to SshSessionFactory(repository)
         }
-        return if (known != null) checkRecord(known, factory)
-        else runInterruptible(Dispatchers.IO) {
-            VerdictEngine.externalOnly(instance.mainIp, prober = direct())
+        return if (known != null) checkRecord(known, factory, known.cloud?.region ?: instance.region)
+        else checkWithRegion(instance.mainIp, instance.region) { prober ->
+            VerdictEngine.externalOnly(instance.mainIp, prober = prober)
         }
     }
 
-    private suspend fun checkRecord(record: ServerRecord, factory: SshSessionFactory): Diagnostics =
-        runInterruptible(Dispatchers.IO) {
-            container.lock.requireAccess()
+    private suspend fun checkWithRegion(
+        host: String,
+        datacenter: String?,
+        check: (DirectProber) -> Diagnostics,
+    ): Diagnostics = runInterruptible(Dispatchers.IO) {
+        container.lock.requireAccess()
+        val sockets = direct()
+        val result = check(DirectProber(sockets))
+        container.lock.requireAccess()
+        // Location is metadata, never evidence for or against blocking.
+        result.copy(region = geoLookup.lookup(host, sockets, datacenter))
+    }
+
+    private suspend fun checkRecord(
+        record: ServerRecord,
+        factory: SshSessionFactory,
+        datacenter: String? = record.cloud?.region,
+    ): Diagnostics =
+        checkWithRegion(record.host, datacenter) { prober ->
             val settings = record.settings
             val hasSsh = record.hasSsh
             if (!hasSsh && settings == null) {
-                return@runInterruptible VerdictEngine.externalOnly(record.host, record.sshPort, prober = direct())
+                return@checkWithRegion VerdictEngine.externalOnly(record.host, record.sshPort, prober = prober)
             }
             val started = System.nanoTime()
             var reason = "ssh_error"
@@ -99,7 +118,6 @@ class DiagnosticsRunner(
                 else -> ProbeParam("ssh", ProbeState.OK, detail = "Состояние получено", latencyMs = elapsed)
             }
             container.lock.requireAccess()
-            val prober = direct()
             val ip = prober.probeTcp(record.host, record.sshPort)
             if (settings != null) {
                 VerdictEngine.vpnDiagnostics(record.host, settings, result as? VpnStatus, ssh, ip, prober)
