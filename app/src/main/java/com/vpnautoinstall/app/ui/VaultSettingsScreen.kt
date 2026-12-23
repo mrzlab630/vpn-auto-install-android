@@ -5,8 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.vpnautoinstall.app.ui.settings.*
+import com.vpnautoinstall.app.ui.vultr.VultrViewModel
+import com.vpnautoinstall.core.model.CloudMeta
 import com.vpnautoinstall.core.model.VaultSettings
 import kotlinx.coroutines.launch
 
@@ -19,10 +22,12 @@ internal fun VaultSettingsScreen(
     onSecureScreen: suspend (Boolean) -> Unit,
     onTimeout: suspend (Int) -> Unit,
     loadSummary: suspend () -> VaultSummary,
+    vultrVm: VultrViewModel,
+    onVaultChanged: () -> Unit,
 ) {
     var changed by remember { mutableIntStateOf(0) }
     VaultStatus(loadSummary, documents.revision, changed)
-    VaultCredentialsSection { changed++ }
+    VaultCredentialsSection(vultrVm) { changed++; onVaultChanged() }
     VaultBackupSection(documents)
     VaultPrivacySection(settings, onSecureScreen, onTimeout)
 }
@@ -32,9 +37,21 @@ internal enum class DocumentAction(val title: String) {
     TXT("Экспорт TXT"), JSON("Экспорт JSON"),
 }
 
+internal data class ImportLink(val cloud: CloudMeta, val mainIp: String, val ipv6: String)
+
+private val linkSaver = listSaver<ImportLink?, String>(
+    save = { link ->
+        if (link == null) emptyList() else with(link.cloud) {
+            listOf(provider, instanceId, region, plan, accountId.orEmpty(), link.mainIp, link.ipv6)
+        }
+    },
+    restore = { ImportLink(CloudMeta(it[0], it[1], it[2], it[3], it[4]), it[5], it[6]) },
+)
+
 internal class VaultDocuments(
     val revision: Int,
     val snackbar: SnackbarHostState,
+    val launchImportFor: (ImportLink) -> Unit,
     val launch: (DocumentAction, String?) -> Unit,
 )
 
@@ -46,6 +63,7 @@ internal class VaultDocuments(
 @Composable
 internal fun rememberVaultDocuments(locked: Boolean): VaultDocuments {
     var action by rememberSaveable { mutableStateOf<DocumentAction?>(null) }
+    var link by rememberSaveable(stateSaver = linkSaver) { mutableStateOf<ImportLink?>(null) }
     var serverId by rememberSaveable { mutableStateOf<String?>(null) }
     var uri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var revision by remember { mutableIntStateOf(0) }
@@ -56,6 +74,7 @@ internal fun rememberVaultDocuments(locked: Boolean): VaultDocuments {
         if (it == null) {
             action = null
             serverId = null
+            link = null
         }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), complete)
@@ -65,7 +84,7 @@ internal fun rememberVaultDocuments(locked: Boolean): VaultDocuments {
     val selected = uri
     val current = action
     if (!locked && selected != null && current != null) {
-        DocumentDialog(current, selected, serverId) { message ->
+        DocumentDialog(current, selected, serverId, link) { message ->
             complete(null)
             if (message != null) {
                 revision++
@@ -73,7 +92,8 @@ internal fun rememberVaultDocuments(locked: Boolean): VaultDocuments {
             }
         }
     }
-    return VaultDocuments(revision, snackbar) { request, id ->
+    fun launch(request: DocumentAction, id: String?, target: ImportLink? = null) {
+        link = target
         action = request
         serverId = id
         try {
@@ -88,5 +108,8 @@ internal fun rememberVaultDocuments(locked: Boolean): VaultDocuments {
             complete(null)
             scope.launch { snackbar.showSnackbar("Не удалось открыть выбор файла.") }
         }
+    }
+    return VaultDocuments(revision, snackbar, { launch(DocumentAction.IMPORT, null, it) }) { request, id ->
+        launch(request, id)
     }
 }

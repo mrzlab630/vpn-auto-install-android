@@ -53,6 +53,8 @@ object CoreConfig {
         const val ACTION_TIMEOUT_MS: Long = 30_000L
         const val INSTALL_TIMEOUT_MS: Long = 900_000L
         const val DETECT_OUTPUT_CAP_BYTES: Int = 4_096
+        const val RECOVERY_FILE_CAP_BYTES: Int = 32_768
+        const val RECOVERY_OUTPUT_CAP_BYTES: Int = 300_000
         const val RESULT_BEGIN_MARKER: String = "___HY2_RESULT_BEGIN___"
         const val RESULT_END_MARKER: String = "___HY2_RESULT_END___"
         const val SUDO_PROMPT_MARKER: String = "___HY2_SUDO_PASSWORD___"

@@ -57,6 +57,8 @@ class CoreConfigTest {
         assertEquals(30_000L, Ssh.ACTION_TIMEOUT_MS)
         assertEquals(900_000L, Ssh.INSTALL_TIMEOUT_MS)
         assertEquals(4_096, Ssh.DETECT_OUTPUT_CAP_BYTES)
+        assertEquals(32_768, Ssh.RECOVERY_FILE_CAP_BYTES)
+        assertEquals(300_000, Ssh.RECOVERY_OUTPUT_CAP_BYTES)
         assertEquals("___HY2_RESULT_BEGIN___", Ssh.RESULT_BEGIN_MARKER)
         assertEquals("___HY2_RESULT_END___", Ssh.RESULT_END_MARKER)
         assertEquals("___HY2_SUDO_PASSWORD___", Ssh.SUDO_PROMPT_MARKER)

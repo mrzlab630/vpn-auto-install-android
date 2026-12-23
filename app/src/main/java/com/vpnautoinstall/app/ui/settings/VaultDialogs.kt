@@ -13,6 +13,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.vpnautoinstall.app.AppContainer
 import com.vpnautoinstall.app.VpnAutoInstallApp
 import com.vpnautoinstall.app.ui.DocumentAction
+import com.vpnautoinstall.app.ui.ImportLink
+import com.vpnautoinstall.app.ui.diagnostics.ServerLibrary
 import com.vpnautoinstall.app.ui.components.*
 import com.vpnautoinstall.core.model.SecretString
 import com.vpnautoinstall.core.profile.BackupException
@@ -25,7 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun DocumentDialog(action: DocumentAction, uri: Uri, serverId: String?, finish: (String?) -> Unit) {
+internal fun DocumentDialog(action: DocumentAction, uri: Uri, serverId: String?, link: ImportLink?, finish: (String?) -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as VpnAutoInstallApp).container
     val create = action == DocumentAction.BACKUP
@@ -40,7 +42,7 @@ internal fun DocumentDialog(action: DocumentAction, uri: Uri, serverId: String?,
             repeat = ""
             val message = try {
                 withContext(Dispatchers.IO) {
-                    processDocument(container, context.contentResolver, uri, action, serverId, secret)
+                    processDocument(container, context.contentResolver, uri, action, serverId, link, secret)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -76,6 +78,7 @@ private suspend fun processDocument(
     uri: Uri,
     action: DocumentAction,
     serverId: String?,
+    link: ImportLink?,
     passphrase: SecretString,
 ): String {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
@@ -100,8 +103,18 @@ private suspend fun processDocument(
         return container.withVault { repository ->
             val snapshot = repository.load()
             val result = DesktopInterop.mergeImportedRecords(snapshot.servers, imported)
-            if (result.addedCount > 0) repository.save(snapshot.copy(servers = result.merged))
-            "Добавлено серверов: ${result.addedCount}. Пропущено дубликатов: ${result.skippedCount}."
+            var linked = 0
+            val records = if (action == DocumentAction.IMPORT && link != null) {
+                result.merged.map { record ->
+                    if (record.cloud == null && ServerLibrary.matchesAddress(record.host, link.mainIp, link.ipv6)) {
+                        linked++
+                        record.copy(cloud = link.cloud)
+                    } else record
+                }
+            } else result.merged
+            if (result.addedCount > 0 || linked > 0) repository.save(snapshot.copy(servers = records))
+            "Добавлено серверов: ${result.addedCount}. Пропущено дубликатов: ${result.skippedCount}." +
+                if (link != null) " Связано с Vultr: $linked." else ""
         }
     }
 
@@ -131,9 +144,9 @@ private suspend fun processDocument(
 }
 
 @Composable
-internal fun SecretField(label: String, value: String, change: (String) -> Unit) {
+internal fun SecretField(label: String, value: String, enabled: Boolean = true, change: (String) -> Unit) {
     OutlinedTextField(
-        value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+        value, change, Modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         visualTransformation = PasswordVisualTransformation(),
     )

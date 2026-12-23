@@ -1,6 +1,5 @@
 package com.vpnautoinstall.app.ui.diagnostics
 
-import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,13 +11,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.ui.components.*
-import com.vpnautoinstall.app.ui.util.SensitiveClipboard
+import com.vpnautoinstall.app.ui.ssh.SshAccessSheet
 import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.Headline
 import com.vpnautoinstall.core.model.ProbeParam
@@ -32,9 +30,12 @@ internal fun ServerDiagnosticsScreen(
     onBack: () -> Unit,
     onLock: () -> Unit,
     onQr: (Int) -> Unit,
+    onOpenVultr: (String, String) -> Unit,
+    onVaultChanged: () -> Unit,
     vm: DiagnosticsViewModel = viewModel(),
 ) {
     BackHandler(onBack = onBack)
+    var access by remember(serverId) { mutableStateOf<ServerRow?>(null) }
     val active by vm.active.collectAsStateWithLifecycle()
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(serverId, active, attempt) { vm.reload() }
@@ -50,12 +51,34 @@ internal fun ServerDiagnosticsScreen(
             server == null -> ErrorBanner("Сервер не найден.")
             else -> {
                 Detail("${server.host} · ${server.label}")
+                val cloud = server.cloud
+                val accountId = cloud?.accountId
+                if (server.vultr && cloud != null && !accountId.isNullOrBlank() && cloud.instanceId.isNotBlank()) {
+                    OutlinedButton(onClick = { onOpenVultr(accountId, cloud.instanceId) },
+                        modifier = Modifier.fillMaxWidth()) { Text("Открыть в Vultr") }
+                }
                 val report = vm.results[serverId]
                 val busy = serverId in vm.checking && report == null
+                ObsidianCard {
+                    SectionHeader("Доступ SSH")
+                    Detail("Проверьте отпечаток сервера и сохраните параметры входа в хранилище.")
+                    OutlinedButton(onClick = { access = server }, modifier = Modifier.fillMaxWidth(),
+                        enabled = serverId !in vm.checking) {
+                        Text(if (server.hasSsh) "Проверить SSH" else "Настроить доступ SSH")
+                    }
+                }
+                access?.let { target ->
+                    SshAccessSheet(target.address, target.name, target.id, target.cloud, { access = null }) { id ->
+                        access = null
+                        vm.sshSaved(id)
+                        attempt++
+                        onVaultChanged()
+                    }
+                }
                 DiagnosticsPanel(report, busy, vm.checking.isEmpty(), "Проверить") { vm.check(setOf(serverId)) }
                 vm.error?.let { ErrorBanner(it) }
-                Profiles(server, vm, onQr)
-                RemoveServer(server, vm, onBack)
+                ProfileActionsCard(server.id, server.profiles, vm::profileUri, onQr)
+                RemoveServer(server, vm) { onVaultChanged(); onBack() }
             }
         }
     }
@@ -107,7 +130,11 @@ internal fun VerdictPill(report: Diagnostics) {
         Headline.ERROR -> "Ошибка SSH"
         Headline.EXTERNAL -> "Без SSH"
     }
-    StatusPill(label, verdictTone(report))
+    when (report.params.firstOrNull { it.key == "ssh" }?.reason) {
+        "ssh_host_changed" -> StatusPill("Ключ SSH изменился", Tone.BAD)
+        "ssh_host_unverified" -> StatusPill("Подтвердите ключ SSH", Tone.WARN)
+        else -> StatusPill(label, verdictTone(report))
+    }
 }
 
 @Composable
@@ -175,6 +202,8 @@ private val ProbeParam.title get() = when (key) {
 
 private val ProbeParam.explanation get() = when (reason) {
     "no_ssh" -> "Нет сохранённых данных для входа. Без состояния службы на VPS нельзя установить причину недоступности."
+    "ssh_host_unverified" -> "В разделе «Доступ SSH» нажмите «Проверить SSH» и сверьте отпечаток с консолью сервера."
+    "ssh_host_changed" -> "Ключ отличается от сохранённого. Соединение отклонено. Уточните причину смены ключа у владельца VPS."
     "ssh_error" -> "Проверьте доступ, ключ сервера, настройки SSH и прокси. Ошибка SSH сама по себе не доказывает блокировку."
     "inactive" -> "Служба VPN остановлена. Проверьте конфигурацию и журнал службы на сервере."
     "no_socket" -> "На VPS нет открытого сокета службы. Сверьте порт и транспорт с настройками VPN."
@@ -200,47 +229,6 @@ private val ProbeParam.explanation get() = when (reason) {
         "vpn_tcp" -> "Устройство смогло подключиться к TCP-порту VPN через текущую сеть."
         "tls_sni" -> "Согласованы TLS 1.3 и HTTP/2 с проверкой сертификата для имени SNI."
         else -> "Получен ответ с длинным заголовком QUIC. Это не проверка авторизации VPN."
-    }
-}
-
-@Composable
-private fun Profiles(server: ServerRow, vm: DiagnosticsViewModel, onQr: (Int) -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var copied by remember(server.id) { mutableStateOf<Boolean?>(null) }
-    fun export(index: Int, share: Boolean) {
-        scope.launch {
-            copied = try {
-                val uri = vm.profileUri(server.id, index)
-                if (share) {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, uri)
-                    context.startActivity(Intent.createChooser(send, "Поделиться профилем"))
-                    null
-                } else {
-                    SensitiveClipboard.copy(context, uri)
-                    true
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                false
-            }
-        }
-    }
-    ObsidianCard {
-        SectionHeader("Профили (${server.profiles.size})")
-        if (server.profiles.isEmpty()) Detail("Нет сохранённых профилей.")
-        else Detail("Ссылки и QR-коды дают доступ к VPN. Передавайте их только доверенным людям.")
-        if (copied == true) StatusPill("Ссылка скопирована.", Tone.OK)
-        if (copied == false) ErrorBanner("Не удалось передать профиль.")
-        server.profiles.forEachIndexed { index, name ->
-            Text(name)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { export(index, false) }) { Text("Коп.") }
-                TextButton(onClick = { onQr(index) }) { Text("QR") }
-                TextButton(onClick = { export(index, true) }) { Text("Подел.") }
-            }
-        }
     }
 }
 

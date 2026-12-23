@@ -8,27 +8,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vpnautoinstall.app.VpnAutoInstallApp
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
+import com.vpnautoinstall.core.cloud.VultrClient
 import com.vpnautoinstall.core.model.Diagnostics
-import com.vpnautoinstall.core.model.VpnProtocol
 import com.vpnautoinstall.core.profile.DesktopInterop
-import com.vpnautoinstall.core.util.displayLabel
 import com.vpnautoinstall.core.util.runCatchingNonCancellation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-internal data class ServerRow(
-    val id: String,
-    val name: String,
-    val host: String,
-    val protocol: VpnProtocol?,
-    val vultr: Boolean,
-    val profiles: List<String>,
-) {
-    val label get() = protocol?.displayLabel ?: "SSH"
-}
+import kotlinx.coroutines.runInterruptible
 
 internal class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as VpnAutoInstallApp).container
@@ -45,6 +35,9 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    var discovering by mutableStateOf(false)
+        private set
+    private var discovery: Job? = null
     private var batch: Job? = null
 
     init {
@@ -56,6 +49,9 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
     }
 
     private fun clearSession() {
+        discovery?.cancel()
+        discovery = null
+        discovering = false
         batch?.cancel()
         batch = null
         checking = emptySet()
@@ -72,22 +68,37 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
     }
 
     suspend fun reload() {
+        discovery?.cancel()
+        discovering = false
         failed = false
         runCatchingNonCancellation {
             container.withVault { repository ->
-                repository.load().servers.map { record ->
-                    ServerRow(
-                        record.id, record.name, record.displayHost,
-                        VpnProtocol.entries.firstOrNull { it.id == record.protocolLabel },
-                        record.cloud?.provider == "vultr", record.result?.profiles.orEmpty().map { it.name },
-                    )
-                }
+                val data = repository.load()
+                Triple(data.servers.map(ServerLibrary::local), data.vultrAccounts, data.proxy)
             }
-        }.onSuccess { rows ->
-            if (!container.lock.isLocked.value) {
-                servers = rows
-                val ids = rows.mapTo(mutableSetOf()) { it.id }
-                results = results.filterKeys { it in ids }
+        }.onSuccess { (rows, accounts, proxy) ->
+            if (container.lock.isLocked.value) return
+            servers = rows
+            val ids = rows.mapTo(mutableSetOf()) { it.id }
+            results = results.filterKeys { it in ids }
+            discovering = accounts.isNotEmpty()
+            discovery = viewModelScope.launch {
+                val inventory = mutableListOf<CloudRef>()
+                for (account in accounts) {
+                    ensureActive()
+                    if (container.lock.isLocked.value) return@launch
+                    val refs = runCatchingNonCancellation {
+                        runInterruptible(Dispatchers.IO) {
+                            VultrClient(account.apiKey, proxy).listInstances().map { CloudRef(account.id, it) }
+                        }
+                    }.getOrNull().orEmpty()
+                    inventory.addAll(refs)
+                }
+                ensureActive()
+                if (!container.lock.isLocked.value) {
+                    servers = ServerLibrary.merge(rows, inventory)
+                    discovering = false
+                }
             }
         }.onFailure {
             if (!container.lock.isLocked.value) failed = true
@@ -119,6 +130,11 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
         }
     }
 
+    fun sshSaved(id: String) {
+        results = results - id
+        error = null
+    }
+
     suspend fun profileUri(id: String, index: Int): String = container.withVault { repository ->
         val server = repository.load().servers.single { it.id == id }
         DesktopInterop.clientUri(checkNotNull(server.result).profiles[index])
@@ -137,6 +153,8 @@ internal class DiagnosticsViewModel(application: Application) : AndroidViewModel
                 installBundles = snapshot.installBundles - id,
             ))
         }
+        discovery?.cancel()
+        discovering = false
         results = results - id
         servers = servers?.filterNot { it.id == id }
         return true

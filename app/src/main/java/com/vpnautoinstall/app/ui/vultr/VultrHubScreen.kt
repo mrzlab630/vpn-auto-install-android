@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudQueue
@@ -17,16 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
+import com.vpnautoinstall.app.ui.VaultDocuments
 import com.vpnautoinstall.app.ui.components.*
-import com.vpnautoinstall.core.model.SecretString
 import com.vpnautoinstall.core.model.VultrInstance
 import com.vpnautoinstall.core.util.protocolLabel
 import java.util.Locale
@@ -35,12 +31,19 @@ import kotlin.math.abs
 internal fun money(value: Double?) = value?.let { String.format(Locale.US, "\$%.2f", it) } ?: "—"
 
 @Composable
-internal fun VultrSection(onLock: () -> Unit, onQr: (String) -> Unit, vm: VultrViewModel = viewModel()) {
+internal fun VultrSection(
+    onLock: () -> Unit,
+    onQr: (String, Int) -> Unit,
+    vm: VultrViewModel,
+    documents: VaultDocuments,
+    revision: Int,
+    onVaultChanged: () -> Unit,
+) {
     val jobs by vm.jobs.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val home = vm.route == VultrRoute.HUB
     BackHandler(enabled = !home) { vm.back() }
-    LaunchedEffect(vm) { if (home) vm.refresh() }
+    LaunchedEffect(vm, home) { if (home) vm.refresh() }
     Column(
         Modifier.screenWidth().fillMaxHeight().padding(horizontal = KitTokens.ScreenPadding)
             .padding(top = KitTokens.ScreenPadding),
@@ -54,12 +57,14 @@ internal fun VultrSection(onLock: () -> Unit, onQr: (String) -> Unit, vm: VultrV
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.secondary)
         key(vm.route) {
             when (vm.route) {
-                VultrRoute.HUB -> VultrHubScreen(vm, jobs.filter { it.accountId == vm.accountId })
-                VultrRoute.INSPECTOR -> vm.selected?.let { VpsInspectorScreen(vm, it, jobs) }
+                VultrRoute.HUB -> VultrHubScreen(vm, jobs.filter { it.accountId == vm.accountId }, onVaultChanged)
+                VultrRoute.INSPECTOR -> vm.selected?.let {
+                    VpsInspectorScreen(vm, it, jobs, documents, revision, onVaultChanged, onQr)
+                }
                 VultrRoute.WIZARD -> VpsWizardScreen(vm)
                 VultrRoute.PROGRESS -> {
                     val job = jobs.firstOrNull { it.jobId == vm.currentJobId }
-                    if (job != null) DeployProgressScreen(vm, job, onQr)
+                    if (job != null) DeployProgressScreen(vm, job) { onQr(it, 0) }
                     else CircularProgressIndicator()
                 }
             }
@@ -68,7 +73,7 @@ internal fun VultrSection(onLock: () -> Unit, onQr: (String) -> Unit, vm: VultrV
 }
 
 @Composable
-internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>) {
+internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>, onVaultChanged: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -147,24 +152,9 @@ internal fun VultrHubScreen(vm: VultrViewModel, jobs: List<ProvisionJobEntity>) 
             containerColor = colors.secondary, contentColor = colors.onSecondary,
         )
     }
-    if (adding) {
-        var name by remember { mutableStateOf("") }
-        var key by remember { mutableStateOf("") }
-        FormSheet("Аккаунт Vultr", { adding = false }) {
-            Detail("Разрешите ваш IP в Vultr Access Control. Ключ будет проверен перед сохранением.")
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Название") }, singleLine = true)
-            OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(), label = { Text("API-ключ") },
-                visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            Button(
-                onClick = {
-                    vm.addAccount(name, SecretString(key))
-                    key = ""
-                    adding = false
-                },
-                modifier = Modifier.fillMaxWidth(), enabled = !vm.busy && key.isNotBlank(),
-            ) { Text("Проверить и сохранить") }
-        }
+    if (adding) VultrAccountSheet(existing = false, dismiss = { adding = false }, save = vm::saveAccount) { id ->
+        onVaultChanged()
+        vm.openAccount(id)
     }
 }
 

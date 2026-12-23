@@ -11,12 +11,17 @@ import com.vpnautoinstall.app.VpnAutoInstallApp
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
 import com.vpnautoinstall.app.provisioning.ProvisioningService
+import com.vpnautoinstall.app.ui.diagnostics.CloudRef
+import com.vpnautoinstall.app.ui.diagnostics.hasSsh
+import com.vpnautoinstall.app.ui.ssh.SshCheck
 import com.vpnautoinstall.app.ui.util.HostFilter
 import com.vpnautoinstall.core.cloud.AccountInfo
 import com.vpnautoinstall.core.cloud.CloudError
 import com.vpnautoinstall.core.cloud.VultrClient
 import com.vpnautoinstall.core.deploy.DeployPlanner
+import com.vpnautoinstall.core.deploy.ProfileRecovery
 import com.vpnautoinstall.core.deploy.SettingsValidator
+import com.vpnautoinstall.core.model.CloudMeta
 import com.vpnautoinstall.core.model.DetectionReport
 import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.SecretString
@@ -29,6 +34,9 @@ import com.vpnautoinstall.core.model.VultrInstance
 import com.vpnautoinstall.core.model.VultrOs
 import com.vpnautoinstall.core.model.VultrPlan
 import com.vpnautoinstall.core.model.VultrRegion
+import com.vpnautoinstall.core.profile.DesktopInterop
+import com.vpnautoinstall.core.util.displayLabel
+import com.vpnautoinstall.core.util.runCatchingNonCancellation
 import com.vpnautoinstall.core.ssh.HostKeyVerificationException
 import com.vpnautoinstall.core.ssh.InstallError
 import com.vpnautoinstall.core.ssh.SshExecutor
@@ -96,6 +104,16 @@ internal data class WizardDraft(
     fun validHost() = hostname.matches(Regex("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"))
 }
 
+internal data class LinkedServerSummary(
+    val id: String,
+    val name: String,
+    val host: String,
+    val cloud: CloudMeta?,
+    val protocol: String,
+    val profiles: List<String>,
+    val hasSsh: Boolean,
+)
+
 internal class VultrViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as VpnAutoInstallApp
     private val container = app.container
@@ -121,6 +139,9 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         private set
     var library by mutableStateOf<Map<String, List<String>>>(emptyMap())
         private set
+    private var summaries by mutableStateOf<List<LinkedServerSummary>>(emptyList())
+    var savedNotice by mutableStateOf<String?>(null)
+        private set
     var search by mutableStateOf("")
     var filter by mutableStateOf(InstanceFilter.ALL)
     var sort by mutableStateOf(InstanceSort.NAME)
@@ -132,7 +153,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         private set
     var checking by mutableStateOf(false)
         private set
-    var hostChallenge by mutableStateOf<String?>(null)
+    var hostChallenge by mutableStateOf<SshCheck.Challenge?>(null)
     var wizard by mutableStateOf(WizardDraft())
     var regions by mutableStateOf<List<VultrRegion>>(emptyList())
         private set
@@ -146,6 +167,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         private set
 
     private var operation: Job? = null
+    private var navigation: Job? = null
 
     init {
         viewModelScope.launch {
@@ -156,6 +178,8 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     }
 
     private fun clearSession() {
+        navigation?.cancel()
+        navigation = null
         operation?.cancel()
         operation = null
         busy = false
@@ -168,6 +192,8 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         info = null
         instances = emptyList()
         library = emptyMap()
+        summaries = emptyList()
+        savedNotice = null
         search = ""
         selected = null
         detection = null
@@ -199,8 +225,10 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
                 ensureActive()
                 error = when (failure) {
                     is CloudError -> failure.message
-                    is HostKeyVerificationException -> "Ключ SSH изменился. Соединение отклонено."
-                    is InstallError -> "Проверьте доступ SSH и сохранённые учётные данные."
+                    is HostKeyVerificationException -> if (failure.expectedFingerprint != null) {
+                        "Ключ SSH изменился. Соединение отклонено."
+                    } else "Подтвердите ключ сервера в разделе «Доступ SSH» и повторите попытку."
+                    is InstallError -> failure.message.take(320).ifBlank { "Проверьте доступ SSH и сохранённые учётные данные." }
                     else -> "Не удалось выполнить операцию. Проверьте доступ к хранилищу и сети."
                 }
             } finally {
@@ -215,49 +243,93 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         VultrClient(account.apiKey, snapshot.proxy)
     }
 
-    fun addAccount(name: String, key: SecretString) = perform {
-        val proxy = container.withVault { it.load().proxy }
-        val checked = runInterruptible(Dispatchers.IO) { VultrClient(key, proxy).account() }
-        val id = UUID.randomUUID().toString()
+    suspend fun saveAccount(existingId: String?, name: String, key: SecretString): String =
         container.withVault { repository ->
             val data = repository.load()
-            val account = VultrAccount(id, name.trim().ifBlank { checked.name.ifBlank { "Vultr" } }, key)
-            repository.save(data.copy(vultrAccounts = data.vultrAccounts + account))
+            val account = VultrAccount(existingId ?: UUID.randomUUID().toString(), name, key)
+            val updated = if (existingId == null) data.vultrAccounts + account else {
+                check(data.vultrAccounts.any { it.id == existingId })
+                data.vultrAccounts.map { if (it.id == existingId) account else it }
+            }
+            repository.save(data.copy(vultrAccounts = updated))
+            account.id
         }
-        load(id)
-    }
 
+    fun openAccount(id: String) = perform { load(id) }
     fun refresh(id: String = accountId) = perform { load(id) }
 
-    private suspend fun load(id: String) {
-        val (names, records) = container.withVault { repository ->
-            val snapshot = repository.load()
-            val names = snapshot.vultrAccounts.associate { it.id to it.name }
-            val selectedId = id.takeIf { it in names } ?: names.keys.firstOrNull()
-            val records = snapshot.servers.mapNotNull { record ->
-                val cloud = record.cloud ?: return@mapNotNull null
-                if (cloud.provider != "vultr" || cloud.accountId != selectedId) return@mapNotNull null
-                cloud.instanceId to record.protocolLabel
-            }.groupBy({ it.first }, { it.second })
-            names to records
+    fun openInstance(id: String, instanceId: String) {
+        navigation?.cancel()
+        navigation = viewModelScope.launch {
+            operation?.join()
+            perform {
+                route = VultrRoute.HUB
+                load(id, instanceId)
+            }
+        }
+    }
+
+    private suspend fun load(id: String, open: String? = null) {
+        val names = container.withVault { repository ->
+            repository.load().vultrAccounts.associate { it.id to it.name }
         }
         accounts = names
         accountsLoaded = true
-        library = records
+        if (open != null && id !in names) throw CloudError("Аккаунт Vultr не найден.")
         val newId = id.takeIf { it in names } ?: names.keys.firstOrNull().orEmpty()
         if (accountId != newId) {
             instances = emptyList()
             plans = emptyList()
+            library = emptyMap()
             info = null
             accountId = newId
         }
         if (accountId.isEmpty()) return
         val api = client()
-        info = runInterruptible(Dispatchers.IO) { api.account() }
+        if (open == null) info = runInterruptible(Dispatchers.IO) { api.account() }
         instances = runInterruptible(Dispatchers.IO) {
             api.listInstances().map { it.copy(defaultPassword = null) }
         }
+        if (open != null) {
+            inspect(instances.singleOrNull { it.id == open } ?: throw CloudError("Сервер не найден в аккаунте Vultr."))
+            // The inspector loads its own local summaries. Do not gate SSH on balance or catalog access.
+            return
+        }
+        refreshLibrary()
         plans = runInterruptible(Dispatchers.IO) { api.plans() }
+    }
+
+    fun linked(server: VultrInstance): List<LinkedServerSummary> {
+        val target = CloudRef(accountId, server)
+        return summaries.filter { target.matches(it.cloud, it.host) }.sortedByDescending { it.cloud != null }
+    }
+
+    suspend fun refreshLibrary() {
+        runCatchingNonCancellation {
+            container.withVault { repository ->
+                repository.load().servers.map { record ->
+                    LinkedServerSummary(
+                        record.id, record.name, record.host, record.cloud, record.protocolLabel,
+                        record.result?.profiles.orEmpty().map { it.name }, record.hasSsh,
+                    )
+                }
+            }
+        }.onSuccess { rows ->
+            if (!container.lock.isLocked.value) {
+                summaries = rows
+                library = instances.mapNotNull { server ->
+                    val records = linked(server)
+                    if (records.isEmpty()) null else server.id to records.map { it.protocol }
+                }.toMap()
+            }
+        }.onFailure {
+            if (!container.lock.isLocked.value) error = "Не удалось обновить библиотеку серверов."
+        }
+    }
+
+    suspend fun profileUri(recordId: String, index: Int): String = container.withVault { repository ->
+        val server = repository.load().servers.single { it.id == recordId }
+        DesktopInterop.clientUri(checkNotNull(server.result).profiles[index])
     }
 
     fun price(server: VultrInstance) =
@@ -300,6 +372,9 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
 
     fun inspect(server: VultrInstance) {
         selected = server
+        savedNotice = null
+        detection = null
+        hostChallenge = null
         diagnostics = null
         route = VultrRoute.INSPECTOR
         error = null
@@ -317,21 +392,26 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun detect(approved: String? = null) = perform {
+    fun detect(approved: SshCheck.Challenge? = null) = perform {
         val server = checkNotNull(selected)
         hostChallenge = null
         detection = null
+        val target = CloudRef(accountId, server)
         val (known, factory, proxy) = container.withVault { repository ->
             val data = repository.load()
-            val record = data.servers.firstOrNull {
-                it.cloud?.instanceId == server.id && it.cloud?.accountId == accountId && it.cloud?.provider == "vultr"
-            }
-            Triple(record, SshSessionFactory(repository) { _, _, _, key -> key == approved }, data.proxy)
+            val record = data.servers.sshRecord(target)
+            Triple(record, SshSessionFactory(repository) { host, port, algorithm, key ->
+                container.lock.requireAccess()
+                approved == SshCheck.Challenge(host, port, algorithm, key)
+            }, data.proxy)
         }
         val endpoint = known ?: run {
             val api = client()
             val current = runInterruptible(Dispatchers.IO) { api.getInstance(server.id) }
-            ServerRecord(name = current.displayName, host = current.mainIp, sshPassword = current.defaultPassword)
+            val password = current.defaultPassword?.takeUnless { it.isEmpty() }
+                ?: throw InstallError("ssh", "Нет данных для входа. Настройте и проверьте «Доступ SSH».")
+            if (server.mainIp != current.mainIp) throw CloudError("Адрес VPS изменился. Обновите список Vultr.")
+            ServerRecord(name = current.displayName, host = current.mainIp, sshPassword = password)
         }
         try {
             val report = runInterruptible(Dispatchers.IO) {
@@ -340,9 +420,63 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
             }
             if (selected?.id == server.id) detection = report
         } catch (error: HostKeyVerificationException) {
-            if (error.expectedFingerprint != null || approved != null) throw error
-            if (selected?.id == server.id) hostChallenge = error.actualFingerprint
+            if (error.expectedFingerprint != null || approved != null) {
+                throw InstallError("ssh", "Ключ SSH изменился. Соединение отклонено.")
+            }
+            if (selected?.id == server.id) {
+                hostChallenge = SshCheck.Challenge(error.host, error.port, error.algorithm, error.actualFingerprint)
+            }
         }
+    }
+
+    private fun List<ServerRecord>.sshRecord(target: CloudRef): ServerRecord? =
+        filter { it.hasSsh && target.matches(it.cloud, it.host) }.maxByOrNull { if (it.cloud != null) 1 else 0 }
+
+    fun sshSaved() {
+        error = null
+        diagnostics = null
+        hostChallenge = null
+        savedNotice = "Доступ SSH сохранён."
+    }
+
+    fun recoverProfiles(onVaultChanged: () -> Unit) = perform {
+        val server = checkNotNull(selected)
+        val target = CloudRef(accountId, server)
+        savedNotice = null
+        val (source, factory, proxy) = container.withVault { repository ->
+            val data = repository.load()
+            val record = data.servers.sshRecord(target)
+                ?: throw InstallError("ssh", "Сначала настройте и проверьте доступ SSH.")
+            Triple(record, SshSessionFactory(repository), data.proxy)
+        }
+        val recovered = runInterruptible(Dispatchers.IO) {
+            ProfileRecovery.recover(factory, source.copy(proxy = source.proxy ?: proxy))
+        }
+        container.withVault { repository ->
+            val data = repository.load()
+            check(data.servers.singleOrNull { it.id == source.id } == source)
+            val records = data.servers.toMutableList()
+            for (item in recovered) {
+                val match = records.indexOfFirst {
+                    target.matches(it.cloud, it.host) && it.protocolLabel == item.protocol.id
+                }
+                // Promote a fresh SSH-only entry instead of leaving a duplicate alongside its profiles.
+                val index = if (match >= 0) match else records.indexOfFirst { it.id == source.id && it.sshOnly }
+                val record = records.getOrNull(index) ?: source.copy(
+                    id = UUID.randomUUID().toString(), name = server.displayName, createdAt = System.currentTimeMillis(),
+                )
+                val metadata = target.cloud.copy(provisioning = record.cloud?.provisioning == true && index >= 0)
+                val updated = record.copy(cloud = metadata, settings = item.settings, result = item.result)
+                if (index >= 0) records[index] = updated else records.add(updated)
+            }
+            repository.save(data.copy(servers = records))
+        }
+        if (selected?.id == server.id) {
+            savedNotice = "Сохранено профилей: ${recovered.sumOf { it.profiles.size }} · " +
+                recovered.joinToString { it.protocol.displayLabel }
+        }
+        onVaultChanged()
+        refreshLibrary()
     }
 
     fun destroy(confirmation: String) = perform {

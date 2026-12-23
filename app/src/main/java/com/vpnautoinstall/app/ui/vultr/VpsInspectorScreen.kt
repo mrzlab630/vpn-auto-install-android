@@ -6,20 +6,38 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState
+import com.vpnautoinstall.app.ui.ImportLink
+import com.vpnautoinstall.app.ui.VaultDocuments
 import com.vpnautoinstall.app.ui.components.*
+import com.vpnautoinstall.app.ui.diagnostics.CloudRef
 import com.vpnautoinstall.app.ui.diagnostics.DiagnosticsPanel
+import com.vpnautoinstall.app.ui.ssh.SshAccessSheet
 import com.vpnautoinstall.core.model.VultrInstance
 import com.vpnautoinstall.core.util.displayLabel
 import com.vpnautoinstall.core.util.protocolLabel
 
-private enum class InspectorSheet { INSTALL, WARNING, DESTROY }
+private enum class InspectorSheet { SSH, INSTALL, WARNING, DESTROY }
 
 @Composable
-internal fun VpsInspectorScreen(vm: VultrViewModel, server: VultrInstance, jobs: List<ProvisionJobEntity>) {
+internal fun VpsInspectorScreen(
+    vm: VultrViewModel,
+    server: VultrInstance,
+    jobs: List<ProvisionJobEntity>,
+    documents: VaultDocuments,
+    revision: Int,
+    onVaultChanged: () -> Unit,
+    onQr: (String, Int) -> Unit,
+) {
     var sheet by remember(server.id) { mutableStateOf<InspectorSheet?>(null) }
     val colors = MaterialTheme.colorScheme
+    LaunchedEffect(vm.accountId, server.id, revision) { vm.refreshLibrary() }
+    val cloud = CloudRef(vm.accountId, server).cloud
+    val linked = vm.linked(server)
+    val ssh = linked.firstOrNull { it.hasSsh }
+    val record = ssh ?: linked.firstOrNull()
     val library = vm.library[server.id].orEmpty()
     val pending = jobs.firstOrNull {
         it.accountId == vm.accountId && it.instanceId == server.id &&
@@ -39,6 +57,28 @@ internal fun VpsInspectorScreen(vm: VultrViewModel, server: VultrInstance, jobs:
             KeyValueCopyRow("IPv4", server.mainIp)
             KeyValueCopyRow("IPv6", server.ipv6)
             KeyValueCopyRow("ID", server.id)
+        }
+        ObsidianCard {
+            SectionHeader("Доступ SSH")
+            if (ssh == null) Detail("Укажите пароль или ключ SSH и сверьте отпечаток, чтобы считать профили.")
+            else StatusPill("Данные SSH сохранены", Tone.OK)
+            OutlinedButton(onClick = { sheet = InspectorSheet.SSH },
+                enabled = !vm.busy && server.ready(false), modifier = Modifier.fillMaxWidth()) {
+                Text(if (ssh == null) "Настроить доступ SSH" else "Проверить SSH")
+            }
+            Detail("Профили считываются без изменения настроек и служб на VPS.")
+            Button(onClick = { vm.recoverProfiles(onVaultChanged) },
+                enabled = !vm.busy && server.ready(false) && ssh != null, modifier = Modifier.fillMaxWidth()) {
+                Text("Считать профили с VPS")
+            }
+            OutlinedButton(onClick = { documents.launchImportFor(ImportLink(cloud, server.mainIp, server.ipv6)) },
+                enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Импортировать с ПК") }
+            vm.savedNotice?.let { StatusPill(it, Tone.OK) }
+        }
+        linked.filter { it.profiles.isNotEmpty() }.forEach { item ->
+            key(item.id) {
+                ProfileActionsCard(item.id, item.profiles, vm::profileUri, { onQr(item.id, it) }, protocolLabel(item.protocol))
+            }
         }
         DiagnosticsPanel(
             vm.diagnostics, vm.checking, !vm.busy && server.ready(false),
@@ -83,6 +123,13 @@ internal fun VpsInspectorScreen(vm: VultrViewModel, server: VultrInstance, jobs:
 
     val dismiss = { sheet = null }
     when (sheet) {
+        InspectorSheet.SSH -> SshAccessSheet(
+            record?.host ?: server.mainIp, record?.name ?: server.displayName, record?.id, cloud, dismiss,
+        ) {
+            dismiss()
+            vm.sshSaved()
+            onVaultChanged()
+        }
         InspectorSheet.INSTALL -> {
             var vpn by remember { mutableStateOf(VpnDraft()) }
             FormSheet("Установить протокол", dismiss) {
@@ -117,16 +164,16 @@ internal fun VpsInspectorScreen(vm: VultrViewModel, server: VultrInstance, jobs:
         }
         null -> Unit
     }
-    vm.hostChallenge?.let { fingerprint ->
+    vm.hostChallenge?.let { challenge ->
         ConfirmActionDialog(
             title = "Проверьте ключ SSH",
             confirmLabel = "Доверять этому ключу",
             onDismiss = { vm.hostChallenge = null },
-            onConfirm = { vm.detect(fingerprint) },
+            onConfirm = { vm.detect(challenge) },
             enabled = !vm.busy,
         ) {
-            Detail("Сверьте отпечаток ключа ${server.mainIp} с консолью Vultr.")
-            Text(fingerprint)
+            Detail("Сверьте ключ ${challenge.host}:${challenge.port} · ${challenge.algorithm} с консолью Vultr.")
+            Text(challenge.actualFingerprint, fontFamily = FontFamily.Monospace)
         }
     }
 }

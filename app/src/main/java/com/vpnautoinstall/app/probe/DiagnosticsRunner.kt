@@ -1,6 +1,9 @@
 package com.vpnautoinstall.app.probe
 
 import com.vpnautoinstall.app.AppContainer
+import com.vpnautoinstall.app.ui.diagnostics.CloudRef
+import com.vpnautoinstall.app.ui.diagnostics.ServerLibrary
+import com.vpnautoinstall.app.ui.diagnostics.hasSsh
 import com.vpnautoinstall.core.deploy.DeployPlanner
 import com.vpnautoinstall.core.model.DetectionReport
 import com.vpnautoinstall.core.model.Diagnostics
@@ -14,6 +17,7 @@ import com.vpnautoinstall.core.probe.DirectProber
 import com.vpnautoinstall.core.probe.FleetBatchRunner
 import com.vpnautoinstall.core.probe.VerdictEngine
 import com.vpnautoinstall.core.ssh.HostKeyVerificationException
+import com.vpnautoinstall.core.ssh.InstallError
 import com.vpnautoinstall.core.ssh.SshExecutor
 import com.vpnautoinstall.core.ssh.SshSessionFactory
 import kotlinx.coroutines.CancellationException
@@ -40,12 +44,11 @@ class DiagnosticsRunner(
     suspend fun checkInstance(accountId: String, instance: VultrInstance): Diagnostics {
         val (known, factory) = container.withVault { repository ->
             val snapshot = repository.load()
-            val matches = snapshot.servers.filter { record ->
-                val cloud = record.cloud
-                cloud?.provider == "vultr" && cloud.accountId == accountId && cloud.instanceId == instance.id &&
-                    record.host == instance.mainIp
+            val target = CloudRef(accountId, instance)
+            val matches = snapshot.servers.filter {
+                target.matches(it.cloud, it.host) && ServerLibrary.matchesAddress(it.host, instance.mainIp, instance.ipv6)
             }
-            val record = matches.firstOrNull { it.settings != null } ?: matches.firstOrNull()
+            val record = matches.maxByOrNull { (if (it.hasSsh) 2 else 0) + (if (it.settings != null) 1 else 0) }
             record?.copy(proxy = record.proxy ?: snapshot.proxy) to SshSessionFactory(repository)
         }
         return if (known != null) checkRecord(known, factory)
@@ -58,11 +61,12 @@ class DiagnosticsRunner(
         runInterruptible(Dispatchers.IO) {
             container.lock.requireAccess()
             val settings = record.settings
-            val hasSsh = record.sshPrivateKey?.isEmpty() == false || record.sshPassword?.isEmpty() == false
+            val hasSsh = record.hasSsh
             if (!hasSsh && settings == null) {
                 return@runInterruptible VerdictEngine.externalOnly(record.host, record.sshPort, prober = direct())
             }
             val started = System.nanoTime()
+            var reason = "ssh_error"
             var failure: String? = null
             val result = if (!hasSsh) null else try {
                 val planner = DeployPlanner(container.scriptAssembler)
@@ -73,7 +77,16 @@ class DiagnosticsRunner(
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: HostKeyVerificationException) {
-                failure = if (e.expectedFingerprint != null) "Ключ SSH изменился" else "Ключ SSH не подтверждён"
+                if (e.expectedFingerprint != null) {
+                    reason = "ssh_host_changed"
+                    failure = "Ключ SSH изменился. Соединение отклонено."
+                } else {
+                    reason = "ssh_host_unverified"
+                    failure = "Подтвердите ключ в разделе «Доступ SSH»: ${e.actualFingerprint}"
+                }
+                null
+            } catch (e: InstallError) {
+                failure = e.message.take(320).ifBlank { "Не удалось получить состояние по SSH" }
                 null
             } catch (_: Exception) {
                 failure = "Не удалось получить состояние по SSH"
@@ -82,7 +95,7 @@ class DiagnosticsRunner(
             val elapsed = (System.nanoTime() - started) / 1_000_000
             val ssh = when {
                 !hasSsh -> ProbeParam("ssh", ProbeState.SKIP, "no_ssh", "Нет данных SSH")
-                failure != null -> ProbeParam("ssh", ProbeState.BAD, "ssh_error", failure, elapsed)
+                failure != null -> ProbeParam("ssh", ProbeState.BAD, reason, failure, elapsed)
                 else -> ProbeParam("ssh", ProbeState.OK, detail = "Состояние получено", latencyMs = elapsed)
             }
             container.lock.requireAccess()

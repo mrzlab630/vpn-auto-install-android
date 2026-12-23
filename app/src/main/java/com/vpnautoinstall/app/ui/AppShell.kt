@@ -32,7 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.config.AppConfig.Ui
 import com.vpnautoinstall.app.ui.components.*
@@ -49,6 +52,7 @@ import com.vpnautoinstall.app.ui.deploy.DirectDeployWizardScreen
 import com.vpnautoinstall.app.ui.diagnostics.ServerDiagnosticsScreen
 import com.vpnautoinstall.app.ui.qr.QrExportScreen
 import com.vpnautoinstall.app.ui.vultr.VultrSection
+import com.vpnautoinstall.app.ui.vultr.VultrViewModel
 import com.vpnautoinstall.core.model.VaultSettings
 
 private enum class Tab(@StringRes val title: Int, val icon: ImageVector, val tag: String) {
@@ -66,6 +70,10 @@ internal fun AppShell(
     onTimeout: suspend (Int) -> Unit,
     loadSummary: suspend () -> VaultSummary,
 ) {
+    val vultrVm: VultrViewModel = viewModel()
+    var vaultRev by remember { mutableIntStateOf(0) }
+    val revision = documents.revision + vaultRev
+    fun vaultChanged() { vaultRev++ }
     var selected by rememberSaveable { mutableStateOf(Tab.Servers) }
     var direct by rememberSaveable { mutableStateOf(false) }
     var inspectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -79,6 +87,10 @@ internal fun AppShell(
         qr = null
         inspectedId = null
         selected = tab
+    }
+    fun openCloud(accountId: String, instanceId: String) {
+        select(Tab.Vultr)
+        vultrVm.openInstance(accountId, instanceId)
     }
     BackHandler(enabled = selected != Tab.Servers) { selected = Tab.Servers }
     val colors = MaterialTheme.colorScheme
@@ -145,12 +157,12 @@ internal fun AppShell(
                         if (serverId != null) {
                             QrExportScreen(serverId, documents, onBack = { qr = null }, onLock = onLock, initialIndex = qrIndex)
                         } else if (selected == Tab.Vultr) {
-                            VultrSection(onLock, onQr = { openQr(it) })
+                            VultrSection(onLock, ::openQr, vultrVm, documents, revision, ::vaultChanged)
                         } else if (selected == Tab.Servers && direct) {
                             DirectDeployWizardScreen(onExit = { direct = false }, onLock = onLock, onQr = { openQr(it) })
                         } else if (selected == Tab.Servers && inspected != null) {
                             ServerDiagnosticsScreen(inspected, onBack = { inspectedId = null }, onLock = onLock,
-                                onQr = { openQr(inspected, it) })
+                                onQr = { openQr(inspected, it) }, onOpenVultr = ::openCloud, onVaultChanged = ::vaultChanged)
                         } else {
                             Column(
                                 Modifier.screenWidth()
@@ -159,9 +171,10 @@ internal fun AppShell(
                             ) {
                                 ScreenHeader(stringResource(selected.title), onLock)
                                 if (selected == Tab.Servers) {
-                                    ServersScreen(documents.revision, onDeploy = { direct = true },
-                                        onQr = { openQr(it) }, onInspect = { inspectedId = it })
-                                } else VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary)
+                                    ServersScreen(revision, onDeploy = { direct = true },
+                                        onQr = { openQr(it) }, onInspect = { inspectedId = it }, onOpenCloud = ::openCloud)
+                                } else VaultSettingsScreen(documents, settings, onSecureScreen, onTimeout, loadSummary,
+                                    vultrVm, ::vaultChanged)
                             }
                         }
                     }
