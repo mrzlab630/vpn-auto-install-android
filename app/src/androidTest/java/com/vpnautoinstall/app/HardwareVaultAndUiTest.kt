@@ -3,6 +3,7 @@ package com.vpnautoinstall.app
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.view.WindowManager
@@ -15,6 +16,7 @@ import java.io.File
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.util.UUID
+import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import org.junit.Assert.assertArrayEquals
@@ -23,8 +25,38 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
 import org.junit.runner.RunWith
+
+/** Probe independently of the production key and provider. Unexpected Keystore errors fail the test. */
+@Suppress("DEPRECATION")
+internal fun secureHardwareAvailable(): Boolean {
+    val alias = "vpn.vault.probe.${UUID.randomUUID()}"
+    val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    try {
+        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(spec)
+            generateKey()
+        }
+        val info = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
+            .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+        return if (Build.VERSION.SDK_INT >= 31) {
+            info.securityLevel in setOf(
+                KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
+                KeyProperties.SECURITY_LEVEL_STRONGBOX,
+                KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE,
+            )
+        } else info.isInsideSecureHardware
+    } finally {
+        keystore.deleteEntry(alias)
+    }
+}
 
 @RunWith(AndroidJUnit4::class)
 class HardwareVaultAndUiTest {
@@ -75,6 +107,7 @@ class HardwareVaultAndUiTest {
 
     @Suppress("DEPRECATION")
     @Test fun hardwareWrappedKeyReopensVaultAndRejectsTamperAndWrongStore() {
+        Assume.assumeTrue("Device Keystore lacks secure hardware", secureHardwareAvailable())
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val alias = "vpn.vault.test.${UUID.randomUUID()}"
         val directory = File(context.noBackupFilesDir, alias)
@@ -87,9 +120,12 @@ class HardwareVaultAndUiTest {
             val info = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
                 .getKeySpec(key, KeyInfo::class.java) as KeyInfo
             assertTrue(info.isInsideSecureHardware)
-            if (Build.VERSION.SDK_INT >= 31 &&
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
-                assertEquals(KeyProperties.SECURITY_LEVEL_STRONGBOX, info.securityLevel)
+            if (Build.VERSION.SDK_INT >= 31) {
+                assertTrue(info.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT ||
+                    info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX)
+                if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
+                    assertEquals(KeyProperties.SECURITY_LEVEL_STRONGBOX, info.securityLevel)
+                }
             }
 
             val reopened = MasterKeyProvider(directory, alias).openStore()

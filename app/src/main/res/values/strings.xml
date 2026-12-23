@@ -16,6 +16,8 @@
     <string name="settings">Настройки</string>
     <string name="no_servers">Серверов пока нет</string>
     <string name="servers_hint">Здесь появятся ваши SSH-подключения и профили VPN.</string>
+    <string name="no_vultr_accounts">Подключите Vultr</string>
+    <string name="vultr_hint">Добавьте API-ключ для управления VPS. Ключ хранится только в зашифрованном хранилище.</string>
     <string name="vault_loading">Проверяем доступ…</string>
     <string name="vault_open">Хранилище открыто</string>
     <string name="vault_counts">Серверы: %1$d · Аккаунты Vultr: %2$d</string>

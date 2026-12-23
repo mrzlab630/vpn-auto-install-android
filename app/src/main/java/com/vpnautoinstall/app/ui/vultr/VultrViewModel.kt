@@ -54,7 +54,7 @@ internal enum class InstanceFilter(val title: String) {
 }
 
 internal enum class InstanceSort(val title: String) {
-    NAME("По имени"), COST("По цене"), REGION("По региону")
+    NAME("А–Я"), NAME_DESC("Я–А"), COST("По цене"), REGION("По региону")
 }
 
 internal data class VpnDraft(
@@ -109,6 +109,8 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    var accountsLoaded by mutableStateOf(false)
+        private set
     var accounts by mutableStateOf<Map<String, String>>(emptyMap())
         private set
     var accountId by mutableStateOf("")
@@ -160,6 +162,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         checking = false
         error = null
         route = VultrRoute.HUB
+        accountsLoaded = false
         accounts = emptyMap()
         accountId = ""
         info = null
@@ -239,6 +242,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
             names to records
         }
         accounts = names
+        accountsLoaded = true
         library = records
         val newId = id.takeIf { it in names } ?: names.keys.firstOrNull().orEmpty()
         if (accountId != newId) {
@@ -273,6 +277,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     }.let { matching ->
         when (sort) {
             InstanceSort.NAME -> HostFilter.byName(matching) { it.displayName }
+            InstanceSort.NAME_DESC -> HostFilter.byName(matching, ascending = false) { it.displayName }
             InstanceSort.COST -> matching.sortedBy { price(it) ?: Double.MAX_VALUE }
             InstanceSort.REGION -> matching.sortedBy { it.region }
         }

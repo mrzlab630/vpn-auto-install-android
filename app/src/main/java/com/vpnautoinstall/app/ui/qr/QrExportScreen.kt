@@ -5,11 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,12 +20,14 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.vpnautoinstall.app.R
 import com.vpnautoinstall.app.VpnAutoInstallApp
 import com.vpnautoinstall.app.ui.DocumentAction
 import com.vpnautoinstall.app.ui.VaultDocuments
-import com.vpnautoinstall.app.ui.theme.Aurora
+import com.vpnautoinstall.app.ui.components.*
 import com.vpnautoinstall.app.ui.util.SensitiveClipboard
 import com.vpnautoinstall.core.model.SecretString
 import com.vpnautoinstall.core.profile.DesktopInterop
@@ -49,11 +51,16 @@ internal fun QrExportScreen(
     var boost by remember { mutableStateOf(false) }
     var profiles by remember(serverId) { mutableStateOf<List<ClientLink>?>(null) }
     var index by remember(serverId) { mutableIntStateOf(0) }
-    var notice by remember(index) { mutableStateOf<String?>(null) }
+    var copied by remember(index) { mutableStateOf(false) }
+    var error by remember(index) { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var loadFailed by remember(serverId) { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
 
-    LaunchedEffect(serverId, initialIndex) {
+    LaunchedEffect(serverId, initialIndex, attempt) {
+        loadFailed = false
+        profiles = null
         val links = try {
             container.withVault { repository ->
                 val server = repository.load().servers.single { it.id == serverId }
@@ -62,10 +69,13 @@ internal fun QrExportScreen(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            emptyList()
+            loadFailed = true
+            null
         }
-        index = initialIndex.takeIf { it in links.indices } ?: 0
-        profiles = links
+        if (links != null) {
+            index = initialIndex.takeIf { it in links.indices } ?: 0
+            profiles = links
+        }
     }
     DisposableEffect(window, boost) {
         val previous = window?.attributes?.screenBrightness
@@ -78,36 +88,28 @@ internal fun QrExportScreen(
     }
 
     fun launch(intent: Intent) {
+        copied = false
+        error = null
         try {
             context.startActivity(intent)
         } catch (_: RuntimeException) {
-            notice = "Не найдено приложение для открытия профиля."
+            error = "Не найдено приложение для открытия профиля."
         }
     }
 
     Column(
-        Modifier.widthIn(max = 540.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        Modifier.screenWidth().fillMaxHeight().verticalScroll(rememberScrollState()).padding(KitTokens.ScreenPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад") }
-            Text("Профили VPN", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            IconButton(onClick = onLock) { Icon(Icons.Outlined.Lock, "Заблокировать") }
-        }
+        ScreenHeader("Профили VPN", onLock, onBack)
         val items = profiles
-        if (items == null) CircularProgressIndicator()
-        else if (items.isEmpty()) Text("Нет доступных профилей для экспорта.", color = MaterialTheme.colorScheme.error)
+        if (loadFailed) ErrorBanner(stringResource(R.string.vault_error)) { attempt++ }
+        else if (items == null) CircularProgressIndicator()
+        else if (items.isEmpty()) ErrorBanner("Нет доступных профилей для экспорта.")
         else {
             val current = items[index]
-            Surface(shape = MaterialTheme.shapes.large, color = Aurora.WarningContainer) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Outlined.WarningAmber, null, tint = Aurora.Warning)
-                    Text("QR-код и ссылка дают доступ к VPN. Передавайте их только доверенным людям.",
-                        color = Aurora.Warning, style = MaterialTheme.typography.bodySmall)
-                }
-            }
+            StatusPill("QR-код и ссылка дают доступ к VPN. Передавайте их только доверенным людям.", Tone.WARN)
             key(index) { QrCard(current.uri) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { index-- }, enabled = index > 0) {
@@ -119,41 +121,42 @@ internal fun QrExportScreen(
                     Icon(Icons.Outlined.ChevronRight, "Следующий профиль")
                 }
             }
-            FilterChip(selected = boost, onClick = { boost = !boost }, enabled = window != null,
-                label = { Text("Усилить яркость") }, leadingIcon = { Icon(Icons.Outlined.BrightnessHigh, null) })
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = {
-                    notice = try {
-                        SensitiveClipboard.copy(context, current.uri.reveal())
-                        "Ссылка скопирована."
-                    } catch (_: RuntimeException) {
-                        "Не удалось скопировать ссылку."
-                    }
-                }, modifier = Modifier.weight(1f)) { Text("Копировать") }
-                OutlinedButton(onClick = {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, current.uri.reveal())
-                    launch(Intent.createChooser(send, "Поделиться профилем"))
-                }, modifier = Modifier.weight(1f)) { Text("Поделиться") }
-            }
+            InlineToggleRow("Усилить яркость", boost, enabled = window != null) { boost = it }
+            Button(onClick = {
+                error = null
+                copied = try {
+                    SensitiveClipboard.copy(context, current.uri.reveal())
+                    true
+                } catch (_: RuntimeException) {
+                    error = "Не удалось скопировать ссылку."
+                    false
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Копировать") }
+            if (copied) StatusPill("Ссылка скопирована.", Tone.OK)
+            OutlinedButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, current.uri.reveal())
+                launch(Intent.createChooser(send, "Поделиться профилем"))
+            }, modifier = Modifier.fillMaxWidth()) { Text("Поделиться") }
             OutlinedButton(onClick = {
                 launch(Intent(Intent.ACTION_VIEW, Uri.parse(current.uri.reveal())))
             }, modifier = Modifier.fillMaxWidth()) { Text("Открыть в VPN-клиенте") }
             TextButton(onClick = { export = true }) { Text("Экспорт TXT/JSON") }
-            notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            error?.let { ErrorBanner(it) }
         }
     }
     if (export) {
-        AlertDialog(
-            onDismissRequest = { export = false },
-            title = { Text("Экспорт всех профилей") },
-            text = { Text("Файл содержит открытые ссылки доступа без шифрования.", color = Aurora.Warning) },
-            confirmButton = {
+        ConfirmActionDialog(
+            title = "Экспорт всех профилей",
+            confirmLabel = "JSON",
+            onDismiss = { export = false },
+            onConfirm = { export = false; documents.launch(DocumentAction.JSON, serverId) },
+            alternativeAction = {
                 TextButton(onClick = { export = false; documents.launch(DocumentAction.TXT, serverId) }) { Text("TXT") }
-                TextButton(onClick = { export = false; documents.launch(DocumentAction.JSON, serverId) }) { Text("JSON") }
             },
-            dismissButton = { TextButton(onClick = { export = false }) { Text("Отмена") } },
-        )
+        ) {
+            StatusPill("Файл содержит открытые ссылки доступа без шифрования.", Tone.WARN)
+        }
     }
 }
 
@@ -170,9 +173,10 @@ private fun QrCard(uri: SecretString) {
             failed = true
         }
     }
-    Surface(shape = MaterialTheme.shapes.large, color = Color.White) {
+    ObsidianCard {
         BoxWithConstraints(
-            Modifier.widthIn(max = 380.dp).fillMaxWidth().aspectRatio(1f).padding(10.dp),
+            Modifier.align(Alignment.CenterHorizontally).widthIn(max = 380.dp).fillMaxWidth()
+                .aspectRatio(1f).background(Color.White).padding(KitTokens.CompactGap),
             contentAlignment = Alignment.Center,
         ) {
             val bitmap = image
@@ -182,7 +186,7 @@ private fun QrCard(uri: SecretString) {
                     (bitmap.width * scale).toDp()
                 }
                 Image(bitmap, "QR-код профиля", Modifier.size(size), filterQuality = FilterQuality.None)
-            } else if (failed) Text("Не удалось создать QR-код", color = Color.Black)
+            } else if (failed) ErrorBanner("Не удалось создать QR-код")
             else CircularProgressIndicator()
         }
     }

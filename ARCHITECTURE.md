@@ -9,6 +9,11 @@ individual or fleet diagnostics. The app does not establish a VPN tunnel.
 ## Modules and entry points
 
 - `:core` — Android library, namespace `com.vpnautoinstall.core`, no Compose.
+  - `core.config`: `CoreConfig` defines versioned vault/backup identifiers and
+    sizes, protocol limits, transport budgets and pinned script digests.
+    Golden tests protect the on-disk and wire contracts.
+  - `core.util`: display-only protocol labels, IPv6-safe host/port formatting
+    and cancellation-preserving exception handling.
   - `model`: server/SSH records, VPN settings, results and profiles, cloud and
     Vultr DTOs, diagnostics, proxies, secrets and non-secret vault policy.
   - `crypto`: lightweight BC X25519 agreement and Ed25519 seed, signature,
@@ -33,10 +38,21 @@ individual or fleet diagnostics. The app does not establish a VPN tunnel.
   `com.vpnautoinstall.app`. `VpnAutoInstallApp` creates one `AppContainer`
   and observes the process lifecycle. `MainActivity` owns the system prompts,
   secure window and the locked/unlocked composition boundary.
+  - `app.config`: `AppConfig` defines UI dimensions, preference and storage
+    names, clipboard lifetime, and service IDs, progress and polling policy.
+    These are build-time values, not mutable settings or credentials.
   - `lock`: `BiometricHelper` and the process-local `LockController`.
   - `ui`: Obsidian/Aurora Material 3 dark theme, Russian UI, bottom navigation
     below 840 dp and a navigation rail at 840 dp or wider.
-  - `ui/util`: secure window handling and sensitive clipboard copying.
+  - `app.ui.components`: internal Obsidian/Aurora primitives for layout,
+    cards, headers, status, search, copy, confirmations, protocol selection,
+    steps, toggles, failures and empty states. Shapes and colors come from
+    Material 3 and Aurora; screen dimensions come from `AppConfig.Ui`.
+  - `app.ui.settings`: vault status, privacy controls, credential sheets,
+    backup/import actions and document processing. The screen and SAF
+    launcher contracts remain in `app.ui`, outside the section implementations.
+  - `ui/util`: secure window handling, sensitive clipboard copying and
+    shared host search and Russian name collation.
   - `ui/deploy`: direct SSH check, protocol configuration and live installation.
   - `probe`: Android active-network sockets and a runner that combines
     read-only SSH status or detection with direct device checks.
@@ -113,7 +129,7 @@ individual or fleet diagnostics. The app does not establish a VPN tunnel.
 
 ## Provisioning and recovery
 
-1. The purchase sheet confirms the account, monthly price and disabled
+1. The purchase dialog confirms the account, monthly price and disabled
    extras. Room inserts a new UUID and unique `vpnai-<uuid>` tag in
    `CREATED` before the service starts. Installing on an existing VPS
    instead starts with its ID and skips the purchase path.
@@ -135,9 +151,11 @@ individual or fleet diagnostics. The app does not establish a VPN tunnel.
    before upload and reuses it on resume. A persisted successful result
    skips a second installation. `DONE` and `CANCELLED` are terminal;
    cancelling the install does not destroy a billable VPS. `FAILED` records
-   the last stage for explicit continuation. Service timeout cancels the
-   coroutine without converting cancellation to failure. After process
-   death, unlock and continue the saved job from the Vultr tab.
+   the last stage for explicit continuation. On API 35, `onTimeout` cancels
+   the active jobs, removes the foreground notification and stops the
+   service without recording cancellation as failure. Only `onDestroy`
+   cancels the parent scope, so a new start before destruction can run.
+   After process death, unlock and continue the saved job from the Vultr tab.
 6. Room stores the order, network addresses, public identifiers, ACME
    contact and stage metadata, not passwords, private keys or installer
    output. The bounded, redacted installation log is process-local.
@@ -150,7 +168,9 @@ individual or fleet diagnostics. The app does not establish a VPN tunnel.
    monotonic clock check on return covers a suspended process timer.
 2. Preferences DataStore stores only screenshot policy and timeout. Defaults:
    protected window and immediate background lock. The lock screen always
-   uses `FLAG_SECURE`, even when the unlocked UI opts out.
+   uses `FLAG_SECURE`, even when the unlocked UI opts out. On API 33+
+   `MainActivity.setRecentsScreenshotEnabled(false)` also prevents Recents
+   snapshots independently of the unlocked-window preference.
 3. `AppContainer.withVault` serializes repository work on `Dispatchers.IO`.
    UI access requires an unlocked foreground. An unlocked foreground can
    issue an independent closeable service lease for work spanning a UI lock.
@@ -162,7 +182,7 @@ individual or fleet diagnostics. The app does not establish a VPN tunnel.
 5. The clipboard helper marks clips sensitive and schedules a 60-second
    check of the copy ID and text digest. Android can deny clipboard inspection
    when the app lacks focus; an unverifiable clip is never cleared.
-6. Document launchers stay registered above the lock boundary so an immediate
+6. `MainActivity` calls `rememberVaultDocuments` above the lock boundary so an immediate
    background lock does not lose the picker result. File processing resumes
    only after unlock. Backup passphrases are entered after selection. Desktop
    JSON and restored records are merged by ID or host/protocol/port/domain;
@@ -173,6 +193,9 @@ individual or fleet diagnostics. The app does not establish a VPN tunnel.
 
 - Under `noBackupFilesDir/vault`, `vault.key` is a random 32-byte DEK wrapped
   by the non-exportable AndroidKeyStore key `vpn.vault.master.v1`.
+  StrongBox is preferred. The provider requires secure hardware on older
+  APIs and TEE, StrongBox or UNKNOWN_SECURE on API 31+; it never substitutes
+  a software key.
   Layout: 12-byte IV followed by AES-GCM ciphertext and 16-byte tag;
   AAD: `vpnvault:v1:wrapped-dek`.
 - `<storeName>.vlt` is the four-byte ASCII marker `VLT1` followed by Tink
@@ -203,8 +226,10 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 ./gradlew :core:testDebugUnitTest --console=plain
 ./gradlew :app:testDebugUnitTest --console=plain
 ./gradlew :app:assembleDebug :app:lintDebug --console=plain
-# Connected, unlocked hardware-backed device (Pixel 6 verification target):
-./gradlew :app:connectedDebugAndroidTest --console=plain
+tools/avd/create_avds.sh
+tools/avd/run_matrix.sh
+# Separate hardware gate: set PIXEL_SERIAL to the connected Pixel 6 serial.
+ANDROID_SERIAL="$PIXEL_SERIAL" ./gradlew :app:connectedDebugAndroidTest --console=plain
 ```
 
 Local tests cover key vectors, SSH encoding and pins, redaction, authenticated
@@ -217,3 +242,27 @@ exercise the production Keystore wrapper and Tink store, including reopening,
 one-bit tampering and store-name AAD mismatch. It also checks the initial
 secure window and visible Russian lock screen via the real `MainActivity`.
 The tests do not buy resources or contact a remote VPS.
+
+### Device gates
+
+The scripts use the API 35 Google Play x86_64 image. Creation skips existing
+AVDs. The matrix boots one headless AVD at a time, disables animations,
+selects its ADB serial, logs the connected tests and shuts it down on exit.
+
+| AVD | Display and policy | Expected navigation |
+| --- | --- | --- |
+| `vpnai_compact` | 720×1280 at 320 dpi (360×640 dp), 1536 MB, 2 cores | `nav_bar` |
+| `vpnai_pixel6` | 1080×2400 at 420 dpi (≈411×914 dp), font scale 1.3 | `nav_bar` |
+| `vpnai_tablet` | 1920×1200 at 240 dpi (1280×800 dp), landscape | `nav_rail` |
+
+`AdaptiveShellTest` checks the protected lock screen and button bounds on
+every device. Only emulator instrumentation may call the internal success
+callback to exercise the three tabs. It uses actual window width, verifies
+the 840 dp switch and requires the Settings error and retry on software
+KeyMint. Teardown relocks. No production unlock path was added.
+
+`VaultEnvelopeTest` always runs with a random test DEK in a private temporary
+directory, independently of Keystore support. A throwaway alias probe
+allows the hardware test to skip on software-only devices. **A skip is not
+hardware verification:** the physical Pixel 6 must pass the wrapped-key
+test, including StrongBox when advertised, without unlocking the app vault.

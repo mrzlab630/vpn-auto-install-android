@@ -6,28 +6,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.vpnautoinstall.app.config.AppConfig.Ui
-import com.vpnautoinstall.app.ui.theme.Aurora
-import com.vpnautoinstall.app.ui.vultr.Detail
-import com.vpnautoinstall.app.ui.vultr.Panel
-import com.vpnautoinstall.app.ui.vultr.Pill
+import com.vpnautoinstall.app.ui.components.*
 import com.vpnautoinstall.core.model.*
 import com.vpnautoinstall.core.util.HostPort
-import com.vpnautoinstall.core.util.displayLabel
 
 @Composable
 internal fun DirectDeployWizardScreen(
@@ -38,36 +28,28 @@ internal fun DirectDeployWizardScreen(
 ) {
     val step = vm.step
     BackHandler { vm.back(onExit) }
-    LaunchedEffect(step) { if (step == DirectStep.SSH) vm.loadKeys() }
     Column(
-        Modifier.widthIn(max = Ui.CONTENT_MAX_WIDTH_DP.dp).fillMaxSize().imePadding()
-            .padding(horizontal = Ui.SCREEN_PADDING_DP.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.screenWidth().fillMaxHeight().imePadding()
+            .padding(horizontal = KitTokens.ScreenPadding).padding(top = KitTokens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
     ) {
-        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.back(onExit) }) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад")
-            }
-            Column(Modifier.weight(1f)) {
-                Text("Свой сервер  ·  ${step.ordinal + 1} из 3", color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge)
-                Text(step.title, style = MaterialTheme.typography.headlineSmall)
-            }
-            IconButton(onClick = onLock) { Icon(Icons.Outlined.Lock, "Заблокировать") }
-        }
+        ScreenHeader(step.title, onLock, onBack = { vm.back(onExit) })
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else LinearProgressIndicator(progress = { (step.ordinal + 1) / 3f }, modifier = Modifier.fillMaxWidth())
         key(step) {
             Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                Modifier.verticalScroll(rememberScrollState()).padding(bottom = KitTokens.SectionGap),
+                verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
             ) {
+                StepProgressCard(
+                    DirectStep.entries.map { it.title }, step.ordinal + 1, title = "Свой сервер",
+                    done = vm.savedId != null, failed = vm.error != null,
+                )
                 when (step) {
                     DirectStep.SSH -> EndpointForm(vm)
                     DirectStep.SETTINGS -> ProtocolForm(vm.vpn) { vm.vpn = it }
                     DirectStep.PROGRESS -> InstallProgress(vm, onQr)
                 }
-                vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                vm.error?.let { ErrorBanner(it) }
                 when (step) {
                     DirectStep.SSH -> Button(
                         onClick = { vm.checkSsh() }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth(),
@@ -85,34 +67,36 @@ internal fun DirectDeployWizardScreen(
         }
     }
     vm.challenge?.let { challenge ->
-        AlertDialog(
-            onDismissRequest = { vm.edit(vm.ssh) },
-            title = { Text("Подтверждение SSH") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Сверьте отпечаток ключа ${HostPort.format(challenge.host, challenge.port)} с консолью провайдера.")
-                    Detail(challenge.algorithm)
-                    Text(challenge.actualFingerprint, fontFamily = FontFamily.Monospace)
-                }
-            },
-            confirmButton = { TextButton(onClick = { vm.checkSsh(approve = true) }) { Text("Доверять ключу") } },
-            dismissButton = { TextButton(onClick = { vm.edit(vm.ssh) }) { Text("Отмена") } },
-        )
+        ConfirmActionDialog(
+            title = "Подтверждение SSH",
+            confirmLabel = "Доверять ключу",
+            onDismiss = { vm.edit(vm.ssh) },
+            onConfirm = { vm.checkSsh(approve = true) },
+            enabled = !vm.busy,
+        ) {
+            Text("Сверьте отпечаток ключа ${HostPort.format(challenge.host, challenge.port)} с консолью провайдера.")
+            Detail(challenge.algorithm)
+            Text(challenge.actualFingerprint, fontFamily = FontFamily.Monospace)
+        }
     }
 }
 
 @Composable
 private fun EndpointForm(vm: DirectDeployViewModel) {
     val ssh = vm.ssh
-    Panel {
-        Text("Доступ к VPS", style = MaterialTheme.typography.titleMedium)
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) { vm.loadKeys() }
+    ObsidianCard {
+        SectionHeader("Доступ к VPS")
         Field("IP-адрес или домен", ssh.host) { vm.edit(ssh.copy(host = it)) }
         NumberField("Порт SSH", ssh.port) { vm.edit(ssh.copy(port = it)) }
         Field("Пользователь", ssh.user) { vm.edit(ssh.copy(user = it)) }
         Choices(listOf(false, true), ssh.keyId != null, { if (it) "Ключ из хранилища" else "Пароль" }) {
             vm.edit(ssh.copy(keyId = if (it) vm.keys.keys.firstOrNull().orEmpty() else null, password = SecretString("")))
         }
-        if (ssh.keyId != null) {
+        if (vm.keysFailed) {
+            ErrorBanner("Не удалось открыть ключи SSH.") { attempt++ }
+        } else if (ssh.keyId != null) {
             if (vm.keys.isEmpty()) Detail("Создайте ключ в разделе «Настройки → SSH-ключи».")
             else Choices(vm.keys.keys.toList(), ssh.keyId, { vm.keys[it].orEmpty() }) { vm.edit(ssh.copy(keyId = it)) }
         }
@@ -121,8 +105,8 @@ private fun EndpointForm(vm: DirectDeployViewModel) {
                 ssh.password.reveal(), KeyboardType.Password) { vm.edit(ssh.copy(password = SecretString(it))) }
         }
     }
-    Panel {
-        Toggle("Через прокси", ssh.proxy != null) {
+    ObsidianCard {
+        InlineToggleRow("Через прокси", ssh.proxy != null) {
             vm.edit(ssh.copy(proxy = if (it) ProxyConfig(ProxyType.SOCKS5H, "", 1080) else null))
         }
         ssh.proxy?.let { proxy ->
@@ -141,11 +125,10 @@ private fun EndpointForm(vm: DirectDeployViewModel) {
 @Composable
 private fun ProtocolForm(settings: VpnSettings, change: (VpnSettings) -> Unit) {
     val kind = VpnProtocol.fromId(settings.protocol)
-    Panel {
-        Pill("SSH проверен", Aurora.Success)
-        Text("Протокол", style = MaterialTheme.typography.titleMedium)
-        Choices(VpnProtocol.entries, kind, { it.displayLabel }) { protocol ->
-            if (kind != protocol) change(VpnSettings(
+    ObsidianCard {
+        StatusPill("SSH проверен", Tone.OK)
+        ProtocolSelector(kind) { protocol ->
+            change(VpnSettings(
                 protocol = protocol.id, port = settings.port, prefix = settings.prefix,
                 profileCount = settings.profileCount,
                 tlsMode = if (protocol == VpnProtocol.NAIVEPROXY) TlsMode.ACME else TlsMode.SELF_SIGNED,
@@ -159,8 +142,8 @@ private fun ProtocolForm(settings: VpnSettings, change: (VpnSettings) -> Unit) {
                 }
                 Field("Домен · SNI", settings.domain) { change(settings.copy(domain = it.trim())) }
                 Field("URL маскировки", settings.masqueradeUrl) { change(settings.copy(masqueradeUrl = it.trim())) }
-                Toggle("Salamander · обфускация", settings.obfuscate) { change(settings.copy(obfuscate = it)) }
-                Toggle("Смена портов", settings.portHopping) { change(settings.copy(portHopping = it)) }
+                InlineToggleRow("Salamander · обфускация", settings.obfuscate) { change(settings.copy(obfuscate = it)) }
+                InlineToggleRow("Смена портов", settings.portHopping) { change(settings.copy(portHopping = it)) }
                 if (settings.portHopping) {
                     NumberField("Первый порт", settings.hopStart) { change(settings.copy(hopStart = it)) }
                     NumberField("Последний порт", settings.hopEnd) { change(settings.copy(hopEnd = it)) }
@@ -188,12 +171,12 @@ private fun ProtocolForm(settings: VpnSettings, change: (VpnSettings) -> Unit) {
             }
         }
     }
-    Panel {
-        Text("Профили клиентов", style = MaterialTheme.typography.titleMedium)
+    ObsidianCard {
+        SectionHeader("Профили клиентов")
         Field("Префикс имени", settings.prefix) { change(settings.copy(prefix = it.trim())) }
         NumberField("Количество · от 1 до 100", settings.profileCount) { change(settings.copy(profileCount = it)) }
-        Toggle("Переустановить", settings.reinstall) { change(settings.copy(reinstall = it)) }
-        if (settings.reinstall) Text("Существующая конфигурация будет заменена.", color = Aurora.Warning)
+        InlineToggleRow("Переустановить", settings.reinstall) { change(settings.copy(reinstall = it)) }
+        if (settings.reinstall) StatusPill("Существующая конфигурация будет заменена.", Tone.WARN)
     }
 }
 
@@ -212,7 +195,7 @@ private fun RealityFields(settings: VpnSettings, change: (VpnSettings) -> Unit) 
         Choices(listOf("auto", "packet-up", "stream-up", "stream-one"), settings.xhttpMode, { it }) {
             change(settings.copy(xhttpMode = it))
         }
-        Toggle("Мультиплексирование xmux", settings.xhttpXmux) { change(settings.copy(xhttpXmux = it)) }
+        InlineToggleRow("Мультиплексирование xmux", settings.xhttpXmux) { change(settings.copy(xhttpXmux = it)) }
     }
 }
 
@@ -220,15 +203,15 @@ private fun RealityFields(settings: VpnSettings, change: (VpnSettings) -> Unit) 
 private fun InstallProgress(vm: DirectDeployViewModel, onQr: (String) -> Unit) {
     val logs by vm.logs.collectAsStateWithLifecycle()
     val id = vm.savedId
-    Panel {
+    ObsidianCard {
         when {
             id != null -> {
-                Pill("Готово", Aurora.Success)
-                Text("Профили сохранены: ${vm.vpn.profileCount}", style = MaterialTheme.typography.titleLarge)
+                StatusPill("Готово", Tone.OK)
+                SectionHeader("Профили сохранены: ${vm.vpn.profileCount}")
                 Button(onClick = { onQr(id) }, modifier = Modifier.fillMaxWidth()) { Text("Показать QR") }
             }
-            vm.busy -> Text("Настраиваем сервер…", style = MaterialTheme.typography.titleMedium)
-            else -> Text("Установку не удалось завершить", color = MaterialTheme.colorScheme.error)
+            vm.busy -> StatusPill("Настраиваем сервер…", Tone.INFO)
+            else -> StatusPill("Установку не удалось завершить", Tone.BAD)
         }
         Detail("Журнал установки")
         Text(logs.takeLast(12).joinToString("\n"), fontFamily = FontFamily.Monospace,
@@ -254,17 +237,9 @@ private fun NumberField(label: String, value: Int, change: (Int) -> Unit) {
 
 @Composable
 private fun <T> Choices(options: List<T>, value: T, label: (T) -> String, change: (T) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(KitTokens.CompactGap)) {
         options.forEach { item ->
             FilterChip(selected = item == value, onClick = { change(item) }, label = { Text(label(item)) })
         }
-    }
-}
-
-@Composable
-private fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked, onCheckedChange = change)
     }
 }

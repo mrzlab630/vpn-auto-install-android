@@ -9,17 +9,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.vpnautoinstall.app.config.AppConfig.Provisioning
 import com.vpnautoinstall.app.provisioning.ProvisionJobEntity
 import com.vpnautoinstall.app.provisioning.ProvisionJobState.*
-import com.vpnautoinstall.app.ui.theme.Aurora
+import com.vpnautoinstall.app.ui.components.*
 import com.vpnautoinstall.core.util.protocolLabel
 
 @Composable
@@ -31,42 +28,34 @@ internal fun DeployProgressScreen(vm: VultrViewModel, job: ProvisionJobEntity, o
     val dns = job.state == DNS_WAIT && !job.dnsConfirmed
     var showDns by remember(job.jobId, dns) { mutableStateOf(dns) }
     var expanded by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
     val stages = listOf("Создание VPS", "Запуск и адреса", "DNS для ACME", "Подключение SSH", "Установка VPN", "Готово")
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        Modifier.verticalScroll(rememberScrollState()).padding(bottom = KitTokens.SectionGap),
+        verticalArrangement = Arrangement.spacedBy(KitTokens.SectionGap),
     ) {
-        Panel {
-            Text(job.hostname, style = MaterialTheme.typography.titleLarge)
+        vm.error?.let { ErrorBanner(it) }
+        StepProgressCard(
+            steps = stages,
+            current = job.step(),
+            title = job.state.title,
+            done = job.state == DONE,
+            failed = job.state == FAILED,
+            cancelled = job.state == CANCELLED,
+            skipped = if (job.usesAcme) emptySet() else setOf(3),
+        )
+        ObsidianCard {
+            SectionHeader(job.hostname)
             Detail(protocolLabel(job.protocol))
-            Text(job.progress(), color = if (job.state == FAILED) colors.error else colors.secondary)
-            LinearProgressIndicator(progress = { job.step().toFloat() / Provisioning.PROGRESS_MAX }, modifier = Modifier.fillMaxWidth())
-            stages.forEachIndexed { index, name ->
-                val step = index + 1
-                val skip = step == 3 && !job.usesAcme
-                val complete = job.state == DONE || step < job.step() && job.state != CANCELLED
-                val tint = when {
-                    skip || job.state == CANCELLED -> colors.onSurfaceVariant
-                    complete -> Aurora.Success
-                    step == job.step() -> colors.primary
-                    else -> colors.onSurfaceVariant
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Pill(if (skip) "—" else if (complete) "✓" else step.toString(), tint)
-                    Text(name + if (skip) " · не требуется" else "", color = tint)
-                }
-            }
-            if (job.ipv4.isNotEmpty()) CopyRow("IPv4", job.ipv4)
-            if (job.ipv6.isNotEmpty()) CopyRow("IPv6", job.ipv6)
-            job.error?.let { Text(it, color = colors.error) }
+            if (job.ipv4.isNotEmpty()) KeyValueCopyRow("IPv4", job.ipv4)
+            if (job.ipv6.isNotEmpty()) KeyValueCopyRow("IPv6", job.ipv6)
+            job.error?.let { ErrorBanner(it) }
         }
         if (!running && !terminal) {
             val fingerprint = job.pendingFingerprint
             when {
                 dns -> Button(onClick = { showDns = true }, modifier = Modifier.fillMaxWidth()) { Text("Настроить DNS") }
-                fingerprint != null -> Panel {
-                    Text("Подтверждение SSH", style = MaterialTheme.typography.titleMedium)
+                fingerprint != null -> ObsidianCard {
+                    SectionHeader("Подтверждение SSH")
                     Detail("Сверьте отпечаток ключа ${job.ipv4} с консолью Vultr перед первым входом.")
                     Text(fingerprint, fontFamily = FontFamily.Monospace)
                     Button(onClick = { vm.resume(fingerprint = fingerprint) }, enabled = !vm.busy) {
@@ -79,7 +68,7 @@ internal fun DeployProgressScreen(vm: VultrViewModel, job: ProvisionJobEntity, o
             }
             TextButton(onClick = vm::cancel, enabled = !vm.busy) { Text("Отменить установку · VPS останется") }
         }
-        Panel {
+        ObsidianCard {
             TextButton(onClick = { expanded = !expanded }) {
                 Text(if (expanded) "Свернуть журнал" else "Журнал установки")
             }
@@ -97,12 +86,12 @@ internal fun DeployProgressScreen(vm: VultrViewModel, job: ProvisionJobEntity, o
         if (terminal) Button(onClick = vm::back, modifier = Modifier.fillMaxWidth()) { Text("К серверам Vultr") }
     }
     if (showDns && dns && !running) {
-        VultrSheet("ACME · DNS", { showDns = false }) {
-            Text(job.domain, style = MaterialTheme.typography.titleLarge)
+        FormSheet("ACME · DNS", { showDns = false }) {
+            SectionHeader(job.domain)
             Detail("Укажите эти записи у провайдера DNS или разрешите обновление зоны в Vultr.")
-            CopyRow("A", job.ipv4)
-            if (job.ipv6.isNotEmpty()) CopyRow("AAAA", job.ipv6)
-            job.error?.let { Text(it, color = colors.error) }
+            KeyValueCopyRow("A", job.ipv4)
+            if (job.ipv6.isNotEmpty()) KeyValueCopyRow("AAAA", job.ipv6)
+            job.error?.let { ErrorBanner(it) }
             Button(onClick = { showDns = false; vm.resume(autoDns = true) },
                 enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("Обновить DNS в Vultr") }
             OutlinedButton(onClick = { showDns = false; vm.resume(autoDns = false) },
@@ -116,9 +105,9 @@ private fun ServicePreview(job: ProvisionJobEntity, running: Boolean) {
     val context = LocalContext.current
     var notifications by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifications = it }
-    Panel {
-        Pill(if (running) "Служба работает" else "Служба остановлена", if (running) Aurora.Success else Aurora.Warning)
-        Text("VPN AutoInstall · Vultr", style = MaterialTheme.typography.titleMedium)
+    ObsidianCard {
+        StatusPill(if (running) "Служба работает" else "Служба остановлена", if (running) Tone.OK else Tone.WARN)
+        SectionHeader("VPN AutoInstall · Vultr")
         Detail(job.progress())
         if (!notifications && Build.VERSION.SDK_INT >= 33) {
             TextButton(onClick = { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }) {

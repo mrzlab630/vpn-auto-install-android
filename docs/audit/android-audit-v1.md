@@ -1,6 +1,6 @@
-# Android audit v1 — Pass A (P1–P3)
+# Android audit v1 — Pass A (P1–P3) and Pass B (P4–P6)
 
-**Scope:** Android security and logic, configuration compatibility, and shared helpers. This is a source review plus offline JVM verification, not an Android device or lint result. Gate 1 and Pass B are separate.
+**Scope:** Android security and logic, configuration compatibility, shared helpers, reusable UI and device coverage. Offline checks and pending device gates are distinguished below.
 
 Paths below use `A/` = `app/src/main/java/com/vpnautoinstall/app/` and `C/` = `core/src/main/java/com/vpnautoinstall/core/`. `AT/` and `CT/` replace `src/main` with `src/test`. Line numbers refer to the Pass A implementation unless marked “before”.
 
@@ -46,8 +46,87 @@ Paths below use `A/` = `app/src/main/java/com/vpnautoinstall/app/` and `C/` = `c
 
 **Dead-code removal:** removed only `SshSessionFactory.connect(serverId: String)` (`C/ssh/SshSessionFactory.kt:49–54`, before). Before deletion, `rg -n '\bconnect\b|::connect|SshSessionFactory' core app -g '*.kt' -g '*.java' -g '!**/build/**'` found no ID-based call or callable reference. Both factory calls use a ServerRecord (`C/ssh/SshSessionFactory.kt:46–51`, `C/ssh/SshExecutor.kt:33`); other connect calls are socket, channel, session or proxy APIs. No preview, serializer or test entry point removed. Old constants, imports and label branches replaced by the shared definitions above were relocations, not independent dead-code findings.
 
-## Verification boundary
+## Pass A verification boundary
 
 - **Passed:** standalone Kotlin 2.0.21 compilation of core and app (main plus unit-test sources), using the cached serialization and Compose compiler plugins, Android 35 stubs, existing R jar and dependency versions from the catalog. No Gradle invocation.
 - **Passed:** JUnit 4.13.2, 83 offline tests across both config suites, both helper suites, LockController, provisioning resume, SecretString, RemoteOutput, VaultStore, encrypted backup, desktop interop, profiles, ConfigBuilder, ScriptAssembler and DeployPlanner. Includes asset checksum verification.
 - **Pending Gate 1:** full Gradle unit tests (including socket-based MockWebServer, proxy and probe tests), Android assembly and lint. No emulator or device result is claimed here.
+
+## P4 — Obsidian/Aurora component migration
+
+The internal kit in `A/ui/components/` uses `KitTokens` for spacing, icon sizes,
+shape aliases and border. `ObsidianCard` uses low/high surface tones and
+the clickable Material surface for actionable cards. `StatusPill` pairs
+an icon and wrapping label with OK, WARN, BAD, INFO, CLOUD or NEUTRAL.
+The table includes shared parent headers and nested form components.
+
+| Screen / shell | Kit components and integration |
+| --- | --- |
+| `AppShell` | `ScreenHeader`, `KitTokens`; bar/rail at 840 dp, shared header for Servers and Settings. Tab selection still preserves the direct wizard. |
+| `LockScreen` | `ObsidianCard`, `KitTokens`, `ErrorBanner`; scrollable, tagged unlock action. |
+| `ServersScreen` | `SearchAndFilterBar`, `ObsidianCard`, `SectionHeader`, `StatusPill`, `EmptyStateCard`, retryable `ErrorBanner`. Uses HostFilter and server projections with HostPort and protocol labels. |
+| `ServerDiagnosticsScreen` | `ScreenHeader`, `ObsidianCard`, `SectionHeader`, `StatusPill`, `ConfirmActionDialog`, `ErrorBanner`; removal is local only. |
+| `VultrHubScreen` | `VultrSection` supplies `ScreenHeader` for all Vultr routes. `SearchAndFilterBar`, `ObsidianCard`, `SectionHeader`, `StatusPill`, `EmptyStateCard`, `ErrorBanner`; HostFilter name sorting plus cost and region. |
+| `VpsInspectorScreen` | `ObsidianCard`, `SectionHeader`, `StatusPill`, `KeyValueCopyRow`, `ProtocolSelector` via VPN fields, `ConfirmActionDialog`, `ErrorBanner`. |
+| `VpsWizardScreen` | `StepProgressCard`, `ObsidianCard`, `SectionHeader`, `ProtocolSelector`, `InlineToggleRow`, `StatusPill`, `ConfirmActionDialog` for the paid order, `ErrorBanner`. |
+| `DeployProgressScreen` | `StepProgressCard` with optional DNS skip, `ObsidianCard`, `SectionHeader`, `StatusPill`, `KeyValueCopyRow`, `ErrorBanner`. |
+| `DirectDeployWizardScreen` | `ScreenHeader`, `StepProgressCard`, `ObsidianCard`, `SectionHeader`, `ProtocolSelector`, `InlineToggleRow`, `StatusPill`, SSH `ConfirmActionDialog`, `ErrorBanner`. |
+| `QrExportScreen` | `ScreenHeader`, `ObsidianCard`, `StatusPill`, `InlineToggleRow`, `ConfirmActionDialog`, `ErrorBanner`; QR retains a white scan area. |
+| `VaultSettingsScreen` | `ObsidianCard`, `SectionHeader`, `StatusPill`, `ErrorBanner` with retry, `InlineToggleRow`, `KeyValueCopyRow`, `ConfirmActionDialog`. |
+
+VPS destruction first warns about permanent loss, then requires the exact,
+nonblank, case-sensitive hostname. The view model still checks the current
+remote hostname and lock before deletion. Copy rows delegate to
+`SensitiveClipboard`; profile actions do not display a plaintext URI.
+
+**Settings split:** `A/ui/VaultSettingsScreen.kt` retains the screen,
+`VaultSummary`, `VaultDocuments`, document actions and `rememberVaultDocuments`
+in the original package. `A/ui/settings/` contains `VaultPrivacySection`
+(status, retry, timeout and screen policy), `VaultCredentialsSection`
+(Vultr and SSH), `VaultBackupSection` (backup, restore and import) and
+`VaultDialogs` (password prompts and bounded document IO). Each file is
+under 250 lines. `MainActivity` still registers launchers before the lock
+branch. A failed open cannot reuse previous counts or appear as zero records.
+
+## P5 — Instrumentation and three-AVD matrix
+
+| Target | Device configuration | Adaptive expectation |
+| --- | --- | --- |
+| `vpnai_compact` | 720×1280, 320 dpi, 360×640 dp, 1536 MB, 2 cores | Bottom bar; unlock action inside viewport |
+| `vpnai_pixel6` | Pixel 6, 1080×2400, 420 dpi, ≈411×914 dp, font scale 1.3 | Bottom bar; enlarged text |
+| `vpnai_tablet` | 1920×1200, 240 dpi, 1280×800 dp, landscape | Navigation rail |
+
+- `tools/avd/create_avds.sh` skips existing AVDs. `tools/avd/run_matrix.sh`
+  boots API 35 Google Play x86_64 AVDs serially, waits for boot, disables
+  animations, selects each serial, logs connected tests, traps cleanup
+  and reports failures even when subsequent targets pass.
+- `AdaptiveShellTest` verifies Russian text, `FLAG_SECURE` and unclipped
+  `lock_unlock_button` bounds everywhere. Only emulator instrumentation
+  enters the shell. It checks `nav_bar` versus `nav_rail` from actual dp
+  width, selection and bounds for `tab_servers`, `tab_vultr`, `tab_settings`
+  and their content, then the Settings failure and retry on software
+  KeyMint. Teardown relocks.
+- `VaultEnvelopeTest` exercises the real store with an isolated random
+  32-byte DEK on every target: absence, write/replace/reopen, `VLT1`, AAD
+  isolation, bit flip, 31-byte truncation and no temporary/plaintext files.
+- `HardwareVaultAndUiTest` deletes its probe alias in `finally`. Software
+  devices skip only the wrapped-key case. The production hardware
+  requirement is unchanged; the physical Pixel 6 must pass, not skip,
+  the non-exportability, secure-hardware, security-level and StrongBox checks.
+
+## P6 — Documentation and final verification checklist
+
+- [x] Architecture and 2026-12-23 ADR document policy ownership, shared UI,
+  lock/Recents protection, service timeout behavior and separate device gates.
+- [x] Pass B offline: AAPT2 compiled strings; Kotlin 2.0.21 with Compose
+  compiled app, unit and instrumentation sources against Android 35, cached
+  core/dependencies and temporary resource symbols. Standalone D8 passed;
+  no non-local-return marker found. All 22 app JVM tests passed.
+- [x] Both scripts passed Bash syntax checks. Simulated SDK/ADB and test
+  commands verified config creation, idempotence, serial selection, font
+  scale, cleanup, aggregate failure and all-pass paths. Not a device run.
+- [ ] Gate 1: full Gradle unit suites, debug APK assembly and lint after P4–P6.
+- [ ] Gate 1: execute the three AVDs; inspect viewport, tab and retry results.
+- [ ] Physical Pixel 6: verify the wrapped-key case passes and the synthetic
+  unlock case skips. Check SAF return after immediate background lock and
+  foreground-service restart after timeout on device.

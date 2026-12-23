@@ -1,33 +1,26 @@
 package com.vpnautoinstall.app.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vpnautoinstall.app.R
+import com.vpnautoinstall.app.ui.components.*
 import com.vpnautoinstall.app.ui.deploy.DirectDeployViewModel
 import com.vpnautoinstall.app.ui.deploy.DirectStep
 import com.vpnautoinstall.app.ui.diagnostics.DiagnosticsViewModel
 import com.vpnautoinstall.app.ui.diagnostics.ServerRow
 import com.vpnautoinstall.app.ui.diagnostics.VerdictPill
 import com.vpnautoinstall.app.ui.util.HostFilter
-import com.vpnautoinstall.app.ui.vultr.Detail
-import com.vpnautoinstall.app.ui.vultr.Panel
-import com.vpnautoinstall.app.ui.vultr.Pill
 import com.vpnautoinstall.core.model.Diagnostics
 import com.vpnautoinstall.core.model.ProbeState
 import com.vpnautoinstall.core.model.VpnProtocol
@@ -60,19 +53,16 @@ internal fun ServersScreen(
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(revision, active, vm.savedId, attempt) { diagnostics.reload() }
 
-    Button(onClick = onDeploy, modifier = Modifier.fillMaxWidth()) {
+    Button(onClick = onDeploy, modifier = Modifier.testTag("screen_servers").fillMaxWidth()) {
         Icon(Icons.Outlined.Add, null)
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(KitTokens.CompactGap))
         Text(if (vm.step == DirectStep.PROGRESS) "Ход установки SSH" else "Установить VPN по SSH")
     }
     val servers = diagnostics.servers
     when {
-        diagnostics.failed -> {
-            Text(stringResource(R.string.vault_error), color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.retry)) }
-        }
+        diagnostics.failed -> ErrorBanner(stringResource(R.string.vault_error)) { attempt++ }
         servers == null -> CircularProgressIndicator()
-        servers.isEmpty() -> EmptyState(
+        servers.isEmpty() -> EmptyStateCard(
             Icons.Outlined.Dns, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer,
             R.string.no_servers, R.string.servers_hint,
         )
@@ -95,20 +85,12 @@ private fun ServerList(
         filter.matches(row, vm.results[row.id]) && HostFilter.matches(query, row.name, row.host, row.label)
     }
     val count = vm.checking.size
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("Имя, IP или протокол") },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            trailingIcon = {
-                TextButton(onClick = { ascending = !ascending }) { Text(if (ascending) "А–Я" else "Я–А") }
-            },
+    Column(verticalArrangement = Arrangement.spacedBy(KitTokens.RowGap)) {
+        SearchAndFilterBar(
+            search, { search = it }, "Имя, IP или протокол",
+            ServerFilter.entries, filter, { it.label }, { filter = it },
+            sortLabel = if (ascending) "А–Я" else "Я–А", onSort = { ascending = !ascending },
         )
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ServerFilter.entries.forEach { option ->
-                FilterChip(filter == option, { filter = option }, label = { Text(option.label) })
-            }
-        }
         OutlinedButton(
             onClick = { vm.check(servers.map { it.id }.toSet()) },
             enabled = count == 0,
@@ -119,7 +101,7 @@ private fun ServerList(
         if (count > 0) LinearProgressIndicator(
             progress = { vm.completed.toFloat() / count }, modifier = Modifier.fillMaxWidth(),
         )
-        vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        vm.error?.let { ErrorBanner(it) }
         if (matching.isEmpty()) {
             Detail(when {
                 filter != ServerFilter.PROBLEMS || query.isNotEmpty() -> "Ничего не найдено."
@@ -130,23 +112,19 @@ private fun ServerList(
     }
     for (server in HostFilter.byName(matching, ascending) { it.name }) {
         key(server.id) {
-            Panel(Modifier.clickable { onInspect(server.id) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(server.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            ObsidianCard(onClick = { onInspect(server.id) }) {
+                SectionHeader(server.name) {
                     Icon(Icons.Outlined.ChevronRight, "Открыть диагностику", tint = MaterialTheme.colorScheme.primary)
                 }
                 Detail("${server.host} · ${server.label}" + if (server.vultr) " · Vultr" else "")
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    val result = vm.results[server.id]
-                    when {
-                        result != null -> VerdictPill(result)
-                        server.id in vm.checking -> Pill("Проверяем…", MaterialTheme.colorScheme.primary)
-                        else -> Pill("Не проверен", MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (server.profiles.isNotEmpty()) {
-                        TextButton(onClick = { onQr(server.id) }) { Text("QR · ${server.profiles.size}") }
-                    }
+                val result = vm.results[server.id]
+                when {
+                    result != null -> VerdictPill(result)
+                    server.id in vm.checking -> StatusPill("Проверяем…", Tone.INFO)
+                    else -> StatusPill("Не проверен", Tone.NEUTRAL)
+                }
+                if (server.profiles.isNotEmpty()) {
+                    TextButton(onClick = { onQr(server.id) }) { Text("QR · ${server.profiles.size}") }
                 }
             }
         }

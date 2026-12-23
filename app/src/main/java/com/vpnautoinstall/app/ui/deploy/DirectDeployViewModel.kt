@@ -61,6 +61,8 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
     var vpn by mutableStateOf(VpnSettings(VpnProtocol.HYSTERIA2.id))
     var keys by mutableStateOf<Map<String, String>>(emptyMap())
         private set
+    var keysFailed by mutableStateOf(false)
+        private set
     var step by mutableStateOf(DirectStep.SSH)
         private set
     var challenge by mutableStateOf<HostKeyVerificationException?>(null)
@@ -89,9 +91,15 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
         runCatchingNonCancellation {
             container.withVault { it.load().availableSshKeys().associate { key -> key.id to key.name } }
         }.onSuccess {
-            if (!container.lock.isLocked.value) keys = it
+            if (!container.lock.isLocked.value) {
+                keys = it
+                keysFailed = false
+            }
         }.onFailure {
-            if (!container.lock.isLocked.value) error = "Не удалось открыть ключи SSH."
+            if (!container.lock.isLocked.value) {
+                keys = emptyMap()
+                keysFailed = true
+            }
         }
     }
 
@@ -107,6 +115,7 @@ internal class DirectDeployViewModel(application: Application) : AndroidViewMode
         operation?.cancel()
         operation = null
         keys = emptyMap()
+        keysFailed = false
         busy = false
         step = DirectStep.SSH
         ssh = SshDraft()

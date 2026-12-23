@@ -39,3 +39,9 @@
 - **Context:** JVM tests cannot prove Keystore hardware backing or the window protection applied by the activity.
 - **Decision:** Instrument the real activity and use the production master-key provider with a unique test alias and private test directory. Inspect hardware backing and StrongBox on supported devices; reopen the store and reject both modified and renamed ciphertext.
 - **Consequences:** The Pixel 6 gate exercises the real Keystore, Tink and Compose UI without changing the user's vault, unlocking it or contacting cloud services.
+
+## 2026-12-23 — Centralize Android policy and UI; separate layout, envelope and hardware evidence
+- **Context:** Duplicated dimensions and controls made screens diverge. Inline persistence constants risked unintentional format changes. Software-KeyMint emulators can exercise layout and authenticated storage but cannot establish hardware backing.
+- **Decision:** Keep typed policy in `CoreConfig` and `AppConfig`, with golden tests for compatibility-sensitive values. Use the internal Obsidian/Aurora Material 3 kit for all eleven screens, including exact-text confirmation for VPS deletion. Keep SAF launchers above the lock boundary.
+- **Verification:** Only emulator-gated instrumentation calls the existing internal authentication-success callback, then relocks. Compact, large-font phone and landscape tablet AVDs exercise navigation and the real vault failure state. `VaultEnvelopeTest` uses an isolated random DEK on every device.
+- **Consequences:** No production authentication bypass, software-key fallback or format migration. The hardware test probes a disposable alias before running; a software-only skip cannot replace the physical Pixel 6 gate. A failed vault open must offer retry, not an empty library.
