@@ -107,6 +107,28 @@ class BackgroundLockCoordinatorTest {
         assertTrue(lock.isLocked.value)
     }
 
+    @Test fun lateGraceTimerOnlySchedulesTheRemainingTimeout() {
+        lock.configure(VaultSettings(autoLockSeconds = 30))
+        prompt()
+        coordinator.onStop()
+        advanceBy(80_000)
+        assertNull(gate.pending.value)
+        advanceBy(9_999)
+        assertFalse(lock.isLocked.value)
+        advanceBy(1)
+        assertTrue(lock.isLocked.value)
+    }
+
+    @Test fun foregroundChecksOriginalDeadlineEvenIfBothTimersSlept() {
+        lock.configure(VaultSettings(autoLockSeconds = 30))
+        prompt()
+        coordinator.onStop()
+        advanceBy(80_000)
+        now += 10_000
+        coordinator.onStart()
+        assertTrue(lock.isLocked.value)
+    }
+
     @Test fun manualLockIsNeverDeferredOrReversedByVerification() {
         prompt()
         coordinator.onStop()

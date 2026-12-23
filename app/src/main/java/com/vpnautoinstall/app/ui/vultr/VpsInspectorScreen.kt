@@ -27,6 +27,23 @@ import kotlinx.coroutines.launch
 
 private enum class InspectorSheet { SSH, INSTALL, DESTROY }
 
+// Recovery outlives the composable. A new visit, even to the same VPS, has a new owner.
+internal class InspectorNotices(private val key: InstanceKey, private var toast: AppToastState?) {
+    private var shownId: Long? = null
+
+    fun show(target: InstanceKey, text: String) {
+        if (target != key) return
+        val owner = toast ?: return
+        owner.show(text, ToastTone.OK)
+        shownId = owner.current?.id
+    }
+
+    fun close() {
+        shownId?.let { toast?.dismiss(it) }
+        toast = null
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VpsInspectorScreen(
@@ -40,23 +57,22 @@ internal fun VpsInspectorScreen(
     identityGate: IdentityConfirmationGate,
     isUnlocked: () -> Boolean,
 ) {
-    var sheet by remember(server.id) { mutableStateOf<InspectorSheet?>(null) }
+    val instance = InstanceKey(vm.accountId, server.id)
+    var sheet by remember(instance) { mutableStateOf<InspectorSheet?>(null) }
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val toast = LocalAppToast.current
+    val notices = remember(instance, toast) { InspectorNotices(instance, toast) }
     val scope = rememberCoroutineScope()
-    var destroyError by remember(server.id) { mutableStateOf<String?>(null) }
+    var destroyError by remember(instance) { mutableStateOf<String?>(null) }
     val confirming by identityGate.pending.collectAsState()
-    DisposableEffect(server.id) {
-        onDispose { identityGate.cancelPending() }
-    }
-    LaunchedEffect(vm.accountId, server.id, revision) { vm.refreshLibrary() }
-    LaunchedEffect(vm.savedNotice) {
-        vm.savedNotice?.let { notice ->
-            toast.show(notice, ToastTone.OK)
-            vm.consumeNotice()
+    DisposableEffect(notices) {
+        onDispose {
+            notices.close()
+            identityGate.cancelPending()
         }
     }
+    LaunchedEffect(vm.accountId, server.id, revision) { vm.refreshLibrary() }
     val cloud = CloudRef(vm.accountId, server).cloud
     val linked = vm.linked(server)
     val ssh = linked.firstOrNull { it.hasSsh }
@@ -66,7 +82,7 @@ internal fun VpsInspectorScreen(
     val canDestroy = !vm.busy && pending == null && confirming == null && server.hostname.isNotBlank()
     val ready = !vm.busy && server.ready(false)
     val profiles = linked.filter { it.profiles.isNotEmpty() }
-    val readProfiles = { vm.recoverProfiles(onVaultChanged) }
+    val readProfiles = { vm.recoverProfiles(onVaultChanged, notices::show) }
     val importProfiles = { documents.launchImportFor(ImportLink(cloud, server.mainIp, server.ipv6)) }
     val install = { sheet = InspectorSheet.INSTALL }
     val configure = { sheet = InspectorSheet.SSH }
@@ -170,7 +186,7 @@ internal fun VpsInspectorScreen(
             record?.host ?: server.mainIp, record?.name ?: server.displayName, record?.id, cloud, dismiss,
         ) {
             dismiss()
-            vm.sshSaved()
+            vm.sshSaved(instance, notices::show)
             onVaultChanged()
         }
         InspectorSheet.INSTALL -> {

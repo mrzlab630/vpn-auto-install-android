@@ -43,6 +43,8 @@ object CoreConfig {
         const val QUIC_DATAGRAM_BYTES: Int = 1_200
         const val QUIC_RESERVED_VERSION: Int = 0x0a0a0a0a
         const val FLEET_PERMITS: Int = 4
+        const val GEOIP_TIMEOUT_MS: Long = 2_500L
+        const val GEOIP_MAX_BYTES: Long = 8_192L
         val ALPN_PROTOCOLS: List<String> = listOf("h2", "http/1.1")
     }
 

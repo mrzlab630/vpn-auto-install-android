@@ -17,6 +17,7 @@ import com.vpnautoinstall.core.probe.DirectProber
 import com.vpnautoinstall.core.probe.DirectSocketProvider
 import com.vpnautoinstall.core.probe.FleetBatchRunner
 import com.vpnautoinstall.core.probe.IpGeoLookup
+import com.vpnautoinstall.core.probe.RegionCatalog
 import com.vpnautoinstall.core.probe.VerdictEngine
 import com.vpnautoinstall.core.ssh.HostKeyVerificationException
 import com.vpnautoinstall.core.ssh.InstallError
@@ -25,6 +26,18 @@ import com.vpnautoinstall.core.ssh.SshSessionFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
+
+// Keep real SSH/service evidence, but an absent device network is not a DNS or port failure.
+internal fun Diagnostics.withoutNetwork(datacenter: String?): Diagnostics {
+    val evidence = params.map {
+        when (it.key) {
+            "direct_ip", "vpn_tcp", "vpn_udp", "tls_sni" ->
+                ProbeParam(it.key, ProbeState.SKIP, "oserror", "Ошибка сети")
+            else -> it
+        }
+    }
+    return VerdictEngine.synthesize(evidence).copy(region = RegionCatalog.fallbackGeoRegion("", datacenter))
+}
 
 class DiagnosticsRunner(
     private val container: AppContainer,
@@ -55,22 +68,26 @@ class DiagnosticsRunner(
             record?.copy(proxy = record.proxy ?: snapshot.proxy) to SshSessionFactory(repository)
         }
         return if (known != null) checkRecord(known, factory, known.cloud?.region ?: instance.region)
-        else checkWithRegion(instance.mainIp, instance.region) { prober ->
-            VerdictEngine.externalOnly(instance.mainIp, prober = prober)
+        else runInterruptible(Dispatchers.IO) {
+            checkWithRegion(instance.mainIp, instance.region) { prober ->
+                VerdictEngine.externalOnly(instance.mainIp, prober = prober)
+            }
         }
     }
 
-    private suspend fun checkWithRegion(
+    private fun checkWithRegion(
         host: String,
         datacenter: String?,
         check: (DirectProber) -> Diagnostics,
-    ): Diagnostics = runInterruptible(Dispatchers.IO) {
+    ): Diagnostics {
         container.lock.requireAccess()
+        // Snapshot once for DNS, TCP/TLS and UDP, only after any SSH work has finished.
         val sockets = direct()
         val result = check(DirectProber(sockets))
         container.lock.requireAccess()
+        if (sockets is AndroidDirectSocketProvider && !sockets.available) return result.withoutNetwork(datacenter)
         // Location is metadata, never evidence for or against blocking.
-        result.copy(region = geoLookup.lookup(host, sockets, datacenter))
+        return result.copy(region = geoLookup.lookup(host, sockets, datacenter))
     }
 
     private suspend fun checkRecord(
@@ -78,11 +95,14 @@ class DiagnosticsRunner(
         factory: SshSessionFactory,
         datacenter: String? = record.cloud?.region,
     ): Diagnostics =
-        checkWithRegion(record.host, datacenter) { prober ->
+        runInterruptible(Dispatchers.IO) {
+            container.lock.requireAccess()
             val settings = record.settings
             val hasSsh = record.hasSsh
             if (!hasSsh && settings == null) {
-                return@checkWithRegion VerdictEngine.externalOnly(record.host, record.sshPort, prober = prober)
+                return@runInterruptible checkWithRegion(record.host, datacenter) { prober ->
+                    VerdictEngine.externalOnly(record.host, record.sshPort, prober = prober)
+                }
             }
             val started = System.nanoTime()
             var reason = "ssh_error"
@@ -117,14 +137,15 @@ class DiagnosticsRunner(
                 failure != null -> ProbeParam("ssh", ProbeState.BAD, reason, failure, elapsed)
                 else -> ProbeParam("ssh", ProbeState.OK, detail = "Состояние получено", latencyMs = elapsed)
             }
-            container.lock.requireAccess()
-            val ip = prober.probeTcp(record.host, record.sshPort)
-            if (settings != null) {
-                VerdictEngine.vpnDiagnostics(record.host, settings, result as? VpnStatus, ssh, ip, prober)
-            } else {
-                val services = (result as? DetectionReport)?.services?.values.orEmpty()
-                val detected = services.firstOrNull { it.active } ?: services.firstOrNull { it.unitPresent || it.configPresent }
-                VerdictEngine.detectorDiagnostics(ssh, ip, detected)
+            checkWithRegion(record.host, datacenter) { prober ->
+                val ip = prober.probeTcp(record.host, record.sshPort)
+                if (settings != null) {
+                    VerdictEngine.vpnDiagnostics(record.host, settings, result as? VpnStatus, ssh, ip, prober)
+                } else {
+                    val services = (result as? DetectionReport)?.services?.values.orEmpty()
+                    val detected = services.firstOrNull { it.active } ?: services.firstOrNull { it.unitPresent || it.configPresent }
+                    VerdictEngine.detectorDiagnostics(ssh, ip, detected)
+                }
             }
         }
 }

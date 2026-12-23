@@ -7,6 +7,15 @@ import org.junit.Test
 
 class AppToastStateTest {
     @Test
+    fun removesOnlyFinalPeriodsFromToastCopy() {
+        val state = AppToastState()
+        state.show("Ошибка. Повторите попытку.", ToastTone.ERROR)
+        assertEquals("Ошибка. Повторите попытку", state.current?.text)
+        state.show("Профиль 1.2…")
+        assertEquals("Профиль 1.2…", state.current?.text)
+    }
+
+    @Test
     fun showReplacesCurrentAndIgnoresStaleTimeout() {
         val state = AppToastState()
         state.show("First")

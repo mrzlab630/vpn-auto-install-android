@@ -48,6 +48,8 @@ class CoreConfigTest {
         assertEquals(1_200, Probe.QUIC_DATAGRAM_BYTES)
         assertEquals(0x0a0a0a0a, Probe.QUIC_RESERVED_VERSION)
         assertEquals(4, Probe.FLEET_PERMITS)
+        assertEquals(2_500L, Probe.GEOIP_TIMEOUT_MS)
+        assertEquals(8_192L, Probe.GEOIP_MAX_BYTES)
         assertEquals(listOf("h2", "http/1.1"), Probe.ALPN_PROTOCOLS)
     }
 

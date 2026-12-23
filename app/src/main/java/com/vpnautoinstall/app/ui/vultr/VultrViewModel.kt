@@ -58,6 +58,16 @@ import kotlinx.coroutines.runInterruptible
 
 internal const val STALE_DESTROY_MESSAGE = "Состояние сервера изменилось. Удаление отменено."
 
+internal data class InstanceKey(val accountId: String, val instanceId: String)
+
+internal fun shouldRequestInstances(force: Boolean, cached: Boolean, failed: Boolean) =
+    force || (!cached && !failed)
+
+internal fun MutableMap<InstanceKey, String>.pruneFlags(accountId: String, rows: List<VultrInstance>) {
+    val live = rows.mapTo(mutableSetOf()) { it.id }
+    keys.filter { it.accountId == accountId && it.instanceId !in live }.forEach { remove(it) }
+}
+
 internal fun List<ProvisionJobEntity>.pendingFor(accountId: String, serverId: String) = firstOrNull {
     it.accountId == accountId && it.instanceId == serverId &&
         it.state != ProvisionJobState.CANCELLED && it.state != ProvisionJobState.DONE
@@ -157,14 +167,12 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     val balanceError get() = balanceErrors[accountId]
     val instancesError get() = instanceErrors[accountId]
     private var summaries by mutableStateOf<List<LinkedServerSummary>>(emptyList())
-    val library by derivedStateOf {
-        instances.mapNotNull { server ->
-            val records = linked(server)
-            if (records.isEmpty()) null else server.id to records.map { it.protocol }
-        }.toMap()
+    private val savedInstanceIds by derivedStateOf {
+        instances.mapNotNullTo(mutableSetOf()) { server ->
+            val target = CloudRef(accountId, server)
+            server.id.takeIf { summaries.any { target.matches(it.cloud, it.host) } }
+        }
     }
-    var savedNotice by mutableStateOf<String?>(null)
-        private set
     var search by mutableStateOf("")
     var filter by mutableStateOf(InstanceFilter.ALL)
     var sort by mutableStateOf(InstanceSort.NAME)
@@ -172,8 +180,12 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         private set
     var detection by mutableStateOf<DetectionReport?>(null)
         private set
-    private val checkedFlags = mutableStateMapOf<String, String>()
-    fun checkedFlag(server: VultrInstance) = checkedFlags[server.id]
+    private val checkedFlags = mutableStateMapOf<InstanceKey, String>()
+    fun checkedFlag(server: VultrInstance) = checkedFlags[InstanceKey(accountId, server.id)]
+
+    private fun inspecting(target: InstanceKey) =
+        route == VultrRoute.INSPECTOR && accountId == target.accountId &&
+            selected?.id == target.instanceId && !container.lock.isLocked.value
 
     var diagnostics by mutableStateOf<Diagnostics?>(null)
         private set
@@ -245,7 +257,6 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         cachedInfo.clear()
         cachedInstances.clear()
         summaries = emptyList()
-        savedNotice = null
         search = ""
         selected = null
         detection = null
@@ -327,6 +338,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
         instanceErrors.remove(id)
         cachedInfo.remove(id)
         cachedInstances.remove(id)
+        checkedFlags.pruneFlags(id, emptyList())
     }
 
     fun ensureLoaded() {
@@ -388,7 +400,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     fun requestInstances(id: String, force: Boolean): Job? {
         if (id.isEmpty() || container.lock.isLocked.value) return null
         instanceJobs[id]?.let { return it }
-        if (!force && (id in cachedInstances || id in instanceErrors)) return null
+        if (!shouldRequestInstances(force, id in cachedInstances, id in instanceErrors)) return null
         instanceErrors.remove(id)
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -398,6 +410,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
                 }
                 if (!container.lock.isLocked.value) {
                     cachedInstances[id] = rows
+                    checkedFlags.pruneFlags(id, rows)
                     if (force && id == accountId) refreshLibrary()
                 }
             } catch (failure: Exception) {
@@ -474,7 +487,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
 
     fun category(server: VultrInstance) = when {
         server.status in setOf("pending", "installing") || server.serverStatus == "installing" -> InstanceFilter.PENDING
-        server.id in library -> InstanceFilter.SAVED
+        server.id in savedInstanceIds -> InstanceFilter.SAVED
         else -> InstanceFilter.CLOUD
     }
 
@@ -508,7 +521,6 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
 
     fun inspect(server: VultrInstance) {
         selected = server
-        savedNotice = null
         detection = null
         hostChallenge = null
         diagnostics = null
@@ -518,13 +530,17 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
 
     fun checkBlocking() = perform {
         val server = checkNotNull(selected)
+        val target = InstanceKey(accountId, server.id)
         checking = true
         diagnostics = null
         try {
             val result = container.diagnostics.checkInstance(accountId, server)
-            if (selected?.id == server.id) {
+            if (inspecting(target)) {
                 diagnostics = result
-                result.region?.flag?.takeIf { it.isNotBlank() }?.let { checkedFlags[server.id] = it }
+                // A concurrent inventory refresh may already have removed this instance.
+                if (instances.any { it.id == server.id }) {
+                    result.region?.flag?.takeIf { it.isNotBlank() }?.let { checkedFlags[target] = it }
+                }
             }
         } finally {
             if (currentCoroutineContext().isActive) checking = false
@@ -533,19 +549,20 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
 
     fun detect(approved: SshCheck.Challenge? = null) = perform {
         val server = checkNotNull(selected)
+        val key = InstanceKey(accountId, server.id)
         hostChallenge = null
         detection = null
         val target = CloudRef(accountId, server)
         val (known, factory, proxy) = container.withVault { repository ->
             val data = repository.load()
             val record = data.servers.sshRecord(target)
-            Triple(record, SshSessionFactory(repository) { host, port, algorithm, key ->
+            Triple(record, SshSessionFactory(repository) { host, port, algorithm, fingerprint ->
                 container.lock.requireAccess()
-                approved == SshCheck.Challenge(host, port, algorithm, key)
+                approved == SshCheck.Challenge(host, port, algorithm, fingerprint)
             }, data.proxy)
         }
         val endpoint = known ?: run {
-            val api = client()
+            val api = client(key.accountId)
             val current = runInterruptible(Dispatchers.IO) { api.getInstance(server.id) }
             val password = current.defaultPassword?.takeUnless { it.isEmpty() }
                 ?: throw InstallError("ssh", "Нет данных для входа. Настройте и проверьте доступ SSH.")
@@ -557,12 +574,12 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
                 val plan = DeployPlanner(container.scriptAssembler).planDetect()
                 SshExecutor.executePlan(factory, endpoint.copy(proxy = endpoint.proxy ?: proxy), plan) as DetectionReport
             }
-            if (selected?.id == server.id) detection = report
+            if (inspecting(key)) detection = report
         } catch (error: HostKeyVerificationException) {
             if (error.expectedFingerprint != null || approved != null) {
                 throw InstallError("ssh", "Ключ SSH изменился. Соединение отклонено.")
             }
-            if (selected?.id == server.id) {
+            if (inspecting(key)) {
                 hostChallenge = SshCheck.Challenge(error.host, error.port, error.algorithm, error.actualFingerprint)
             }
         }
@@ -571,21 +588,18 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
     private fun List<ServerRecord>.sshRecord(target: CloudRef): ServerRecord? =
         filter { it.hasSsh && target.matches(it.cloud, it.host) }.maxByOrNull { if (it.cloud != null) 1 else 0 }
 
-    fun sshSaved() {
+    fun sshSaved(key: InstanceKey, onSaved: (InstanceKey, String) -> Unit) {
+        if (!inspecting(key)) return
         error = null
         diagnostics = null
         hostChallenge = null
-        savedNotice = "Доступ SSH сохранён"
+        onSaved(key, "Доступ SSH сохранён")
     }
 
-    fun consumeNotice() {
-        savedNotice = null
-    }
-
-    fun recoverProfiles(onVaultChanged: () -> Unit) = perform {
+    fun recoverProfiles(onVaultChanged: () -> Unit, onSaved: (InstanceKey, String) -> Unit) = perform {
         val server = checkNotNull(selected)
+        val key = InstanceKey(accountId, server.id)
         val target = CloudRef(accountId, server)
-        savedNotice = null
         val (source, factory, proxy) = container.withVault { repository ->
             val data = repository.load()
             val record = data.servers.sshRecord(target)
@@ -614,8 +628,8 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
             }
             repository.save(data.copy(servers = records))
         }
-        if (selected?.id == server.id) {
-            savedNotice = "Сохранено профилей: ${recovered.sumOf { it.profiles.size }}"
+        if (inspecting(key)) {
+            onSaved(key, "Сохранено профилей: ${recovered.sumOf { it.profiles.size }}")
         }
         onVaultChanged()
         refreshLibrary()
@@ -637,7 +651,7 @@ internal class VultrViewModel(application: Application) : AndroidViewModel(appli
             container.lock.requireAccess()
             api.deleteInstance(server.id)
         }
-        checkedFlags.remove(server.id)
+        checkedFlags.remove(InstanceKey(targetAccount, server.id))
         instanceJobs.remove(targetAccount)?.cancel()
         cachedInstances[targetAccount]?.let { rows ->
             cachedInstances[targetAccount] = rows.filterNot { it.id == server.id }

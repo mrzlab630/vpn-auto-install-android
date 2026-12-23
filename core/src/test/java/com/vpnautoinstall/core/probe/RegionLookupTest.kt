@@ -3,6 +3,7 @@ package com.vpnautoinstall.core.probe
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Protocol
@@ -113,5 +114,36 @@ class RegionLookupTest {
         val lookup = lookupWith { throw SocketTimeoutException() }
         assertNull(lookup.lookup("8.8.8.8", sockets))
         assertEquals("BOM", lookup.lookup("8.8.8.8", sockets, "bom")?.datacenter)
+    }
+
+    @Test fun cancellationDuringDnsOrProviderDoesNotBecomeFallback() {
+        val lookup = lookupWith { throw CancellationException() }
+        val interrupted = object : DirectSocketProvider {
+            override fun resolveAll(host: String): Array<InetAddress> = throw InterruptedException()
+        }
+        assertThrows(InterruptedException::class.java) { lookup.lookup("vpn.example.com", interrupted, "ams") }
+        assertTrue(requests.isEmpty())
+        assertThrows(CancellationException::class.java) { lookup.lookup("8.8.8.8", sockets, "ams") }
+        assertEquals(1, requests.size)
+    }
+
+    @Test fun unknownLengthBodiesAreBoundedAfterDecoding() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests.add(request)
+            val size = if (request.url.host == "primary.test") 8193 else 8192
+            val content = """{"country_code":"DE"}""".padEnd(size)
+            val body = object : okhttp3.ResponseBody() {
+                private val buffer = okio.Buffer().writeUtf8(content)
+                override fun contentType() = null
+                override fun contentLength() = -1L
+                override fun source() = buffer
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("test").body(body).build()
+        }.build()
+        val lookup = IpGeoLookup("https://primary.test/".toHttpUrl(), "https://secondary.test/".toHttpUrl(), client)
+        assertEquals("DE", lookup.lookup("8.8.8.8", sockets)?.countryCode)
+        assertEquals(2, requests.size)
     }
 }

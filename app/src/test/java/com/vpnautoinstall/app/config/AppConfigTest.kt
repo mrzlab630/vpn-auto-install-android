@@ -16,6 +16,7 @@ class AppConfigTest {
         assertEquals(720, Ui.CONTENT_MAX_WIDTH_DP)
         assertEquals(20, Ui.SCREEN_PADDING_DP)
         assertEquals(24, Ui.SECTION_GAP_DP)
+        assertEquals(2_400L, Ui.TOAST_DURATION_MS)
         assertEquals(60_000L, Clipboard.CLEAR_DELAY_MS)
         assertEquals("com.vpnautoinstall.copy_id", Clipboard.COPY_ID_EXTRA)
     }
@@ -37,6 +38,7 @@ class AppConfigTest {
     }
 
     @Test fun persistentNamesAndInitialPolicy() {
+        assertEquals(60_000L, Lock.IDENTITY_GRACE_MS)
         assertEquals(0, Lock.DEFAULT_AUTO_LOCK_SECONDS)
         assertEquals(VaultSettings().autoLockSeconds, Lock.DEFAULT_AUTO_LOCK_SECONDS)
         assertEquals("vault_policy", Lock.DATASTORE_NAME)
