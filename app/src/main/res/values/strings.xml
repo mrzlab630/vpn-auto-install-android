@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">VPN AutoInstall</string>
+    <string name="destroy_identity_title">Подтвердите удаление VPS</string>
+    <string name="destroy_identity_subtitle">Сервер %1$s будет удалён безвозвратно.</string>
+    <string name="auth_title">Открыть хранилище</string>
+    <string name="auth_subtitle">Подтвердите личность для доступа к VPN AutoInstall</string>
+    <string name="auth_credentials">Использовать код устройства</string>
+    <string name="auth_unavailable">Не удалось подтвердить личность. Попробуйте ещё раз.</string>
+    <string name="auth_setup">Сначала задайте PIN-код, пароль или графический ключ в настройках устройства.</string>
+    <string name="security_settings">Настройки безопасности</string>
+    <string name="lock_unlock_description">Разблокировать VPN AutoInstall</string>
+    <string name="lock_now">Заблокировать</string>
+    <string name="servers">Серверы</string>
+    <string name="vultr" translatable="false">Vultr</string>
+    <string name="settings">Настройки</string>
+    <string name="no_servers">Серверов пока нет</string>
+    <string name="servers_hint">Здесь появятся ваши SSH-подключения и профили VPN.</string>
+    <string name="no_vultr_accounts">Подключите Vultr</string>
+    <string name="vultr_hint">Добавьте API-ключ для управления VPS. Ключ хранится только в зашифрованном хранилище.</string>
+    <string name="vault_loading">Проверяем доступ…</string>
+    <string name="vault_open">Хранилище открыто</string>
+    <string name="vault_counts">Серверы: %1$d · Аккаунты Vultr: %2$d</string>
+    <string name="vault_encryption">Tink + Android Keystore</string>
+    <string name="vault_error">Не удалось открыть хранилище</string>
+    <string name="vault_error_details">Проверьте доступность аппаратного хранилища ключей. Данные не перезаписаны.</string>
+    <string name="retry">Повторить</string>
+    <string name="protection">Приватность</string>
+    <string name="auto_lock">Автоблокировка</string>
+    <string name="timeout_title">После выхода из приложения</string>
+    <string name="timeout_immediately">Сразу</string>
+    <string name="timeout_seconds">Через %1$d секунд</string>
+    <string name="timeout_one_minute">Через минуту</string>
+    <string name="timeout_minutes">Через %1$d минут</string>
+    <string name="cancel">Отмена</string>
+    <string name="secure_screen">Защита от скриншотов</string>
+    <string name="secure_screen_detail">Запретить снимки экрана и скрыть содержимое в обзоре приложений</string>
+    <string name="prefs_error">Не удалось сохранить настройку. Попробуйте ещё раз.</string>
+</resources>
